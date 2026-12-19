@@ -205,10 +205,11 @@ public class EmiReloadManager {
                     step(EmiPort.translatable("emi.reload.baking_recipes"), 15_000);
                     EmiRecipes.bake();
                     BoM.reload();
-                    var data = EmiPersistentData.readFile();
+                    if (!client.isRunning()) break;
                     client.executeBlocking(() -> {
-                        if (!restart && !clear && client.level == level) EmiPersistentData.apply(data);
+                        if (!restart && !clear && client.level == level && client.isRunning()) EmiPersistentData.load();
                     });
+                    if (!client.isRunning()) break;
                     if (restart || clear || client.level != level) continue;
                     step(EmiPort.translatable("emi.reload.baking_search"), 15_000);
                     EmiSearch.bakeAsync();

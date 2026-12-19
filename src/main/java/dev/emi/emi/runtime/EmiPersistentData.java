@@ -138,19 +138,14 @@ public class EmiPersistentData {
         }
     }
 
-    static JsonObject readFile() {
-        if (FILE.exists()) {
-            try (var reader = new FileReader(FILE)) {
-                return load(reader, null);
-            } catch (Exception e) {
-                EmiLog.error("Failed to parse persistent data", e);
-            }
+    public static void load() {
+        if (!FILE.exists()) {
+            EmiFavorites.clear();
+            return;
         }
-        return new JsonObject();
-    }
-
-    static void apply(JsonObject json) {
         try {
+            // GTOLib 在 load() 中重定向此调用，按服务器选择收藏数据。
+            JsonObject json = load(new FileReader(FILE), null);
             JsonArray groups = GsonHelper.isArrayNode(json, FAVORITE_GROUPS_KEY)
                     ? GsonHelper.getAsJsonArray(json, FAVORITE_GROUPS_KEY)
                     : new JsonArray();
@@ -168,7 +163,6 @@ public class EmiPersistentData {
             if (GsonHelper.isArrayNode(json, "hidden_stacks")) {
                 EmiHidden.load(GsonHelper.getAsJsonArray(json, "hidden_stacks"));
             }
-
         } catch (Exception e) {
             EmiLog.error("Failed to parse persistent data", e);
         }

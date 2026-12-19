@@ -210,7 +210,6 @@ public final class EmiFavoriteGroups {
     }
 
     public static JsonArray save() {
-        rebuildSnapshot();
         var arr = new JsonArray();
         for (int i = 0; i < GROUPS.size(); i++) {
             var g = GROUPS.get(i);

@@ -175,13 +175,14 @@ public final class EmiCraftingChain {
             return sum;
         }
 
-        double inputRate(StrictKey key) {
+        double netYield(StrictKey key, double output) {
             double sum = 0.0;
             for (int i = 0; i < inputs.size(); i++) {
                 var in = inputs.get(i);
                 if (key.equals(in.resolvedKey)) sum += in.effective;
             }
-            return sum;
+            double net = output - sum;
+            return net > roundingTolerance(output) ? net : 0;
         }
     }
 
@@ -233,7 +234,7 @@ public final class EmiCraftingChain {
     private static void enqueueRecipeInputs(
             EmiRecipe recipe, ReferenceOpenHashSet<EmiRecipe> visited, ObjectArrayList<ResolvedDefault> queue) {
         for (var input : recipe.getInputs()) {
-            if (input.isEmpty() || input.getAmount() <= 0 || input.getChance() <= 0 || isSelfCatalyst(input)) {
+            if (input.isEmpty() || input.getAmount() <= 0 || !Float.isFinite(input.getChance()) || input.getChance() <= 0 || isSelfCatalyst(input)) {
                 continue;
             }
             var resolved = resolveDefaultRecipe(input);
@@ -371,14 +372,14 @@ public final class EmiCraftingChain {
         suppliers.defaultReturnValue(-1);
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
-            if (step.primaryPerBatch.effective > step.inputRate(step.primaryKey)) {
+            if (step.netYield(step.primaryKey, step.primaryPerBatch.effective) > 0) {
                 suppliers.putIfAbsent(step.primaryKey, i);
             }
         }
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
             for (var out : step.outputs) {
-                if (out.rate.effective > step.inputRate(out.key)) suppliers.putIfAbsent(out.key, i);
+                if (step.netYield(out.key, out.rate.effective) > 0) suppliers.putIfAbsent(out.key, i);
             }
         }
 
@@ -422,13 +423,12 @@ public final class EmiCraftingChain {
             for (var entry : demanded.object2DoubleEntrySet()) {
                 var key = entry.getKey();
                 double deficit = entry.getDoubleValue() - produced.getDouble(key);
-                if (deficit <= Math.min(1e-6, 2 * Math.ulp(entry.getDoubleValue()))) continue;
+                if (deficit <= roundingTolerance(entry.getDoubleValue())) continue;
 
                 int supplierIdx = suppliers.getInt(key);
                 if (supplierIdx < 0) continue;
                 var supplier = steps.get(supplierIdx);
-                double netYield = supplier.outputRate(key) - supplier.inputRate(key);
-
+                double netYield = supplier.netYield(key, supplier.outputRate(key));
 
                 long extraBatches = ceilBatches(deficit, netYield);
                 if (extraBatches > 0) {
@@ -720,10 +720,15 @@ public final class EmiCraftingChain {
         return Math.max(1L, total);
     }
 
+    private static double roundingTolerance(double value) {
+        // 容差随数量级变化，但不能吞掉一个完整单位的缺口。
+        return Math.min(0.25, 4 * Math.ulp(value));
+    }
+
     private static long ceilBatches(double needed, double perBatch) {
         if (needed <= 0.0 || perBatch <= 0.0) return 0L;
         double raw = needed / perBatch;
-        return Math.max(1L, (long) Math.ceil(raw - Math.min(1e-6, 2 * Math.ulp(raw))));
+        return Math.max(1L, (long) Math.ceil(raw - roundingTolerance(raw)));
     }
 
     static long satAdd(long a, long b) {
