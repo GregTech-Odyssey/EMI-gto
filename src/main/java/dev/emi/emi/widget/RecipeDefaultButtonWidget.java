@@ -13,7 +13,10 @@ import dev.emi.emi.bom.BoM;
 import dev.emi.emi.bom.BoM.DefaultStatus;
 import dev.emi.emi.config.EmiConfig;
 import dev.emi.emi.config.HelpLevel;
+import dev.emi.emi.config.SidebarType;
+import dev.emi.emi.runtime.EmiFavoriteGroups;
 import dev.emi.emi.runtime.EmiHistory;
+import dev.emi.emi.screen.EmiScreenManager;
 import dev.emi.emi.screen.RecipeScreen;
 import dev.emi.emi.screen.tooltip.IngredientTooltipComponent;
 
@@ -66,7 +69,24 @@ public class RecipeDefaultButtonWidget extends RecipeButtonWidget {
             list.add(ClientTooltipComponent.create(EmiPort.ordered(
                     EmiPort.translatable("tooltip.emi.set_default_stack", EmiConfig.defaultStack.getBindText()))));
         }
+        if (EmiConfig.helpLevel.has(HelpLevel.NORMAL) && EmiConfig.favoriteGroup.isBound() && recipe.getId() != null
+                && !recipe.getOutputs().isEmpty()) {
+            list.add(ClientTooltipComponent.create(EmiPort.ordered(
+                    EmiPort.translatable("tooltip.emi.favorite_group_from_default",
+                            EmiConfig.favoriteGroup.getBindText()))));
+        }
         return list;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (EmiConfig.favoriteGroup.matchesKey(keyCode, scanCode)
+                && EmiFavoriteGroups.createAutoChainGroup(null, recipe)) {
+            this.playButtonSound();
+            EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
+            return true;
+        }
+        return false;
     }
 
     @Override

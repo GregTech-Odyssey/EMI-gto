@@ -285,6 +285,9 @@ public class EmiConfig {
     @Comment("Favorite the item to display on the side of the screen opposite of recipies for quick access.")
     @ConfigValue("binds.favorite")
     public static EmiBind favorite = new EmiBind("key.emi.favorite", GLFW.GLFW_KEY_A);
+    @Comment("Create a favorite group from a recipe and all of its defaulted intermediate recipes.")
+    @ConfigValue("binds.favorite-group")
+    public static EmiBind favoriteGroup = new EmiBind("key.emi.favorite_group", EmiInput.SHIFT_MASK, GLFW.GLFW_KEY_A);
     @Comment("Set the default recipe for a given stack in the output of a recipe to that recipe.")
     @ConfigValue("binds.default-stack")
     public static EmiBind defaultStack = new EmiBind("key.emi.default_stack",
