@@ -11,6 +11,7 @@ import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.bom.BoM;
 import it.unimi.dsi.fastutil.objects.Object2DoubleLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -106,33 +107,38 @@ public final class EmiCraftingChain {
         }
     }
 
-    private record OutputRate(StrictKey key, long exactAmount, float chance, double effective) {}
+    private static class Rate {
+        long exactAmount;
+        boolean exact = true;
+        double effective;
 
-    private static final class InputRate {
+        void add(long amount, float chance) {
+            if (exact && chance == 1.0f) {
+                exactAmount = satAdd(exactAmount, amount);
+                effective = exactAmount;
+            } else {
+                exact = false;
+                // 使用配方声明的十进制概率，避免 0.1f 放大后多算一份。
+                effective += amount * Double.parseDouble(Float.toString(chance));
+            }
+        }
+
+        long scaled(long batches) {
+            return exact ? satMul(batches, exactAmount) : ceilBatches(batches * effective, 1);
+        }
+    }
+
+    private record OutputRate(StrictKey key, Rate rate) {}
+
+    private static final class InputRate extends Rate {
         final EmiIngredient ingredient;
         final @Nullable StrictKey singleKey;
         @Nullable StrictKey resolvedKey;
-        long exactAmount;
-        float chance;
-        double effective;
 
         InputRate(EmiIngredient ingredient, @Nullable StrictKey singleKey, long exactAmount, float chance) {
             this.ingredient = ingredient.copy().setAmount(1).setChance(1);
             this.singleKey = singleKey;
-            this.exactAmount = exactAmount;
-            this.chance = chance;
-            this.effective = exactAmount * (double) chance;
-        }
-
-        void add(long amount, float itemChance) {
-            if (chance == 1.0f && itemChance == 1.0f) {
-                exactAmount = satAdd(exactAmount, amount);
-                effective = exactAmount;
-            } else {
-                effective += amount * (double) itemChance;
-                exactAmount = Math.max(1L, Math.round(effective));
-                chance = 1.0f;
-            }
+            add(exactAmount, chance);
         }
     }
 
@@ -140,7 +146,7 @@ public final class EmiCraftingChain {
         final EmiFavorite favorite;
         final EmiRecipe recipe;
         final StrictKey primaryKey;
-        final double primaryPerBatch;
+        final Rate primaryPerBatch;
         final ObjectArrayList<OutputRate> outputs;
         final ObjectArrayList<InputRate> inputs;
         boolean target;
@@ -149,7 +155,7 @@ public final class EmiCraftingChain {
                 EmiFavorite favorite,
                 EmiRecipe recipe,
                 StrictKey primaryKey,
-                double primaryPerBatch,
+                Rate primaryPerBatch,
                 ObjectArrayList<OutputRate> outputs,
                 ObjectArrayList<InputRate> inputs) {
             this.favorite = favorite;
@@ -164,7 +170,7 @@ public final class EmiCraftingChain {
             double sum = 0.0;
             for (int i = 0; i < outputs.size(); i++) {
                 var out = outputs.get(i);
-                if (out.key.equals(key)) sum += out.effective;
+                if (out.key.equals(key)) sum += out.rate.effective;
             }
             return sum;
         }
@@ -361,32 +367,33 @@ public final class EmiCraftingChain {
             }
         }
 
-        var primarySuppliers = new LinkedHashMap<StrictKey, Integer>();
-        var secondarySuppliers = new LinkedHashMap<StrictKey, Integer>();
+        var suppliers = new Object2IntOpenHashMap<StrictKey>();
+        suppliers.defaultReturnValue(-1);
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
-            primarySuppliers.putIfAbsent(step.primaryKey, i);
-            if (!step.target) {
-                for (int j = 0; j < step.outputs.size(); j++) {
-                    secondarySuppliers.putIfAbsent(step.outputs.get(j).key, i);
-                }
+            if (step.primaryPerBatch.effective > step.inputRate(step.primaryKey)) {
+                suppliers.putIfAbsent(step.primaryKey, i);
+            }
+        }
+        for (int i = 0; i < steps.size(); i++) {
+            var step = steps.get(i);
+            for (var out : step.outputs) {
+                if (out.rate.effective > step.inputRate(out.key)) suppliers.putIfAbsent(out.key, i);
             }
         }
 
         long[] batches = new long[steps.size()];
         for (var entry : externalTargets.object2LongEntrySet()) {
-            Integer idx = primarySuppliers.get(entry.getKey());
-            if (idx != null) {
+            int idx = suppliers.getInt(entry.getKey());
+            if (idx >= 0) {
                 var step = steps.get(idx);
-                long needed = ceilBatches(entry.getLongValue(), step.primaryPerBatch);
-                if (needed > batches[idx]) {
-                    batches[idx] = needed;
-                }
+                batches[idx] = Math.max(batches[idx], ceilBatches(entry.getLongValue(), step.outputRate(entry.getKey())));
             }
         }
 
-        int maxRounds = steps.size() * 2 + 6;
-        int stableLimit = steps.size() + 1;
+        // shortcut: 回收链额外允许 512 轮迭代，未收敛时退回首次展开的缺料结果，避免无解环无限增产。
+        int maxRounds = steps.size() * 2 + 512;
+        long[] firstPass = null;
         var produced = new Object2DoubleLinkedOpenHashMap<StrictKey>();
         var demanded = new Object2DoubleLinkedOpenHashMap<StrictKey>();
         for (int round = 0; round < maxRounds; round++) {
@@ -401,7 +408,7 @@ public final class EmiCraftingChain {
                 var step = steps.get(i);
                 for (int j = 0; j < step.outputs.size(); j++) {
                     var out = step.outputs.get(j);
-                    produced.addTo(out.key, b * out.effective);
+                    produced.addTo(out.key, b * out.rate.effective);
                 }
                 for (int j = 0; j < step.inputs.size(); j++) {
                     var in = step.inputs.get(j);
@@ -415,28 +422,26 @@ public final class EmiCraftingChain {
             for (var entry : demanded.object2DoubleEntrySet()) {
                 var key = entry.getKey();
                 double deficit = entry.getDoubleValue() - produced.getDouble(key);
-                if (deficit <= 1e-6) continue;
+                if (deficit <= Math.min(1e-6, 2 * Math.ulp(entry.getDoubleValue()))) continue;
 
-                Integer supplierIdx = primarySuppliers.get(key);
-                if (supplierIdx == null) {
-                    supplierIdx = secondarySuppliers.get(key);
-                }
-                if (supplierIdx == null) continue;
-                if (round >= stableLimit && batches[supplierIdx] > 0) {
-                    continue;
-                }
+                int supplierIdx = suppliers.getInt(key);
+                if (supplierIdx < 0) continue;
                 var supplier = steps.get(supplierIdx);
                 double netYield = supplier.outputRate(key) - supplier.inputRate(key);
-                if (netYield <= 1e-6) continue;
+
 
                 long extraBatches = ceilBatches(deficit, netYield);
                 if (extraBatches > 0) {
                     batches[supplierIdx] = satAdd(batches[supplierIdx], extraBatches);
-                    produced.addTo(key, extraBatches * supplier.outputRate(key));
+                    for (var out : supplier.outputs) {
+                        produced.addTo(out.key, extraBatches * out.rate.effective);
+                    }
                     changed = true;
                 }
             }
             if (!changed) break;
+            if (round == steps.size()) firstPass = batches.clone();
+            if (round == maxRounds - 1) batches = firstPass;
         }
 
         var totalProduced = new Object2LongLinkedOpenHashMap<StrictKey>();
@@ -449,14 +454,14 @@ public final class EmiCraftingChain {
             var step = steps.get(i);
             for (int j = 0; j < step.outputs.size(); j++) {
                 var out = step.outputs.get(j);
-                long amt = scaledAmount(b, out.exactAmount, out.chance, out.effective);
+                long amt = out.rate.scaled(b);
                 if (amt > 0) {
                     totalProduced.put(out.key, satAdd(totalProduced.getLong(out.key), amt));
                 }
             }
             for (int j = 0; j < step.inputs.size(); j++) {
                 var in = step.inputs.get(j);
-                long amt = scaledAmount(b, in.exactAmount, in.chance, in.effective);
+                long amt = in.scaled(b);
                 if (amt <= 0) continue;
                 if (in.resolvedKey != null) {
                     totalConsumed.put(in.resolvedKey, satAdd(totalConsumed.getLong(in.resolvedKey), amt));
@@ -481,36 +486,16 @@ public final class EmiCraftingChain {
             long cons = totalConsumed.getLong(key);
             long target = externalTargets.getLong(key);
 
-            if (prod == 0L && cons == 0L && target > 0L) {
-                outputsList.add(new AmountEntry(key.stack.copy().setAmount(target), target));
-                rawInputsList.add(new AmountEntry(key.stack.copy().setAmount(target), target));
-                continue;
-            }
-
             long net = prod - cons;
-            if (net < 0L) {
-                long rawNeed = satAdd(-net, target);
-                if (target > 0L) {
-                    outputsList.add(new AmountEntry(key.stack.copy().setAmount(target), target));
-                }
-                rawInputsList.add(new AmountEntry(key.stack.copy().setAmount(rawNeed), rawNeed));
-            } else if (net > 0L) {
-                long delivered = target > 0L ? Math.min(net, target) : 0L;
-                if (delivered > 0L) {
-                    outputsList.add(new AmountEntry(key.stack.copy().setAmount(delivered), delivered));
-                }
-                if (target > net) {
-                    long deficit = target - net;
-                    outputsList.add(new AmountEntry(key.stack.copy().setAmount(deficit), deficit));
-                    rawInputsList.add(new AmountEntry(key.stack.copy().setAmount(deficit), deficit));
-                }
-                long leftover = net - delivered;
-                if (leftover > 0L) {
-                    remaindersList.add(new AmountEntry(key.stack.copy().setAmount(leftover), leftover));
-                }
-            } else if (target > 0L) {
+            if (target > 0L) {
                 outputsList.add(new AmountEntry(key.stack.copy().setAmount(target), target));
-                rawInputsList.add(new AmountEntry(key.stack.copy().setAmount(target), target));
+            }
+            if (net < target) {
+                long rawNeed = net < 0 ? satAdd(-net, target) : target - net;
+                rawInputsList.add(new AmountEntry(key.stack.copy().setAmount(rawNeed), rawNeed));
+            } else if (net > target) {
+                long leftover = net - target;
+                remaindersList.add(new AmountEntry(key.stack.copy().setAmount(leftover), leftover));
             }
         }
 
@@ -535,7 +520,7 @@ public final class EmiCraftingChain {
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
             long b = batches[i];
-            long primaryAmt = Math.max(0L, Math.round(b * step.primaryPerBatch));
+            long primaryAmt = step.primaryPerBatch.scaled(b);
             SlotRole primaryRole = classifyOutputRole(step.primaryKey, totalProduced, totalConsumed, externalTargets);
 
             memberSummaries.put(step.favorite, new MemberSummary(b, primaryAmt, primaryRole));
@@ -550,7 +535,7 @@ public final class EmiCraftingChain {
             for (int j = 0; j < step.outputs.size(); j++) {
                 var out = step.outputs.get(j);
                 if (out.key.equals(step.primaryKey)) continue;
-                long amt = scaledAmount(b, out.exactAmount, out.chance, out.effective);
+                long amt = out.rate.scaled(b);
                 if (amt <= 0L) continue;
                 SlotRole role = classifyOutputRole(out.key, totalProduced, totalConsumed, externalTargets);
                 extraSlots.add(new StepSlot(out.key.stack.copy().setAmount(amt), amt, 0L, role));
@@ -559,7 +544,7 @@ public final class EmiCraftingChain {
             var inputSlots = new ObjectArrayList<StepSlot>(step.inputs.size());
             for (int j = 0; j < step.inputs.size(); j++) {
                 var in = step.inputs.get(j);
-                long amt = scaledAmount(b, in.exactAmount, in.chance, in.effective);
+                long amt = in.scaled(b);
                 if (amt <= 0L) continue;
                 if (in.resolvedKey != null) {
                     SlotRole role = classifyInputRole(in.resolvedKey, totalProduced, totalConsumed, externalTargets);
@@ -592,9 +577,6 @@ public final class EmiCraftingChain {
         if (target > 0L && prod > cons) {
             return SlotRole.OUTPUT;
         }
-        if (cons == 0L && prod > 0L) {
-            return SlotRole.OUTPUT;
-        }
         return SlotRole.NONE;
     }
 
@@ -617,16 +599,16 @@ public final class EmiCraftingChain {
         if (primaryStack.isEmpty()) return null;
         var primaryKey = StrictKey.of(primaryStack);
 
-        var outputAccum = new LinkedHashMap<StrictKey, OutputAccum>();
+        var outputAccum = new LinkedHashMap<StrictKey, Rate>();
         for (var out : recipe.getOutputs()) {
-            if (out.isEmpty() || out.getAmount() <= 0 || out.getChance() <= 0) continue;
+            if (out.isEmpty() || out.getAmount() <= 0 || !Float.isFinite(out.getChance()) || out.getChance() <= 0) continue;
             var key = StrictKey.of(out);
-            outputAccum.computeIfAbsent(key, k -> new OutputAccum()).add(out.getAmount(), out.getChance());
+            outputAccum.computeIfAbsent(key, k -> new Rate()).add(out.getAmount(), out.getChance());
         }
 
         var inputMap = new LinkedHashMap<IngredientKey, InputRate>();
         for (var in : recipe.getInputs()) {
-            if (in.isEmpty() || in.getAmount() <= 0 || in.getChance() <= 0 || isSelfCatalyst(in)) continue;
+            if (in.isEmpty() || in.getAmount() <= 0 || !Float.isFinite(in.getChance()) || in.getChance() <= 0 || isSelfCatalyst(in)) continue;
             var stacks = in.getEmiStacks();
             StrictKey singleKey = stacks.size() == 1 && !stacks.getFirst().isEmpty()
                     ? StrictKey.of(stacks.getFirst())
@@ -643,45 +625,22 @@ public final class EmiCraftingChain {
                 var rem = stacks.getFirst().getRemainder();
                 if (!rem.isEmpty() && rem.getAmount() > 0 && !rem.isStrictEqual(stacks.getFirst())) {
                     var remKey = StrictKey.of(rem);
-                    outputAccum.computeIfAbsent(remKey, k -> new OutputAccum())
+                    outputAccum.computeIfAbsent(remKey, k -> new Rate())
                             .add(satMul(in.getAmount(), rem.getAmount()), in.getChance());
                 }
             }
         }
 
         var primaryAccum = outputAccum.get(primaryKey);
-        double primaryPerBatch = primaryAccum != null && primaryAccum.effective > 0.0 ? primaryAccum.effective : 1.0;
+        if (primaryAccum == null) return null;
 
         var outputs = new ObjectArrayList<OutputRate>(outputAccum.size());
         for (var entry : outputAccum.entrySet()) {
             var acc = entry.getValue();
-            outputs.add(new OutputRate(entry.getKey(), acc.exactAmount, acc.chance, acc.effective));
+            outputs.add(new OutputRate(entry.getKey(), acc));
         }
         var inputs = new ObjectArrayList<InputRate>(inputMap.values());
-        return new RecipeStep(favorite, recipe, primaryKey, primaryPerBatch, outputs, inputs);
-    }
-
-    private static final class OutputAccum {
-        long exactAmount;
-        float chance = 1.0f;
-        double effective;
-        boolean initialized;
-
-        void add(long amount, float itemChance) {
-            if (!initialized) {
-                exactAmount = amount;
-                chance = itemChance;
-                effective = amount * (double) itemChance;
-                initialized = true;
-            } else if (chance == 1.0f && itemChance == 1.0f) {
-                exactAmount = satAdd(exactAmount, amount);
-                effective = exactAmount;
-            } else {
-                effective += amount * (double) itemChance;
-                exactAmount = Math.max(1L, Math.round(effective));
-                chance = 1.0f;
-            }
-        }
+        return new RecipeStep(favorite, recipe, primaryKey, primaryAccum, outputs, inputs);
     }
 
     private static @Nullable StrictKey resolveInputKey(InputRate input, LinkedHashMap<StrictKey, Boolean> producedKeys) {
@@ -763,17 +722,8 @@ public final class EmiCraftingChain {
 
     private static long ceilBatches(double needed, double perBatch) {
         if (needed <= 0.0 || perBatch <= 0.0) return 0L;
-        double raw = Math.ceil((needed - 1e-9) / perBatch);
-        return raw >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(1L, (long) raw);
-    }
-
-    private static long scaledAmount(long batches, long exactPerBatch, float chance, double effectivePerBatch) {
-        if (batches <= 0L) return 0L;
-        if (chance == 1.0f) {
-            return satMul(batches, exactPerBatch);
-        }
-        double scaled = Math.ceil(batches * effectivePerBatch - 1e-9);
-        return scaled >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) scaled);
+        double raw = needed / perBatch;
+        return Math.max(1L, (long) Math.ceil(raw - Math.min(1e-6, 2 * Math.ulp(raw))));
     }
 
     static long satAdd(long a, long b) {

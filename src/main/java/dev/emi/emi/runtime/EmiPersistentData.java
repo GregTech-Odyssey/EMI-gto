@@ -138,20 +138,28 @@ public class EmiPersistentData {
         }
     }
 
-    public static void load() {
-        if (!FILE.exists()) {
-            return;
+    static JsonObject readFile() {
+        if (FILE.exists()) {
+            try (var reader = new FileReader(FILE)) {
+                return load(reader, null);
+            } catch (Exception e) {
+                EmiLog.error("Failed to parse persistent data", e);
+            }
         }
+        return new JsonObject();
+    }
+
+    static void apply(JsonObject json) {
         try {
-            JsonObject json = load(new FileReader(FILE), null);
             JsonArray groups = GsonHelper.isArrayNode(json, FAVORITE_GROUPS_KEY)
                     ? GsonHelper.getAsJsonArray(json, FAVORITE_GROUPS_KEY)
                     : new JsonArray();
-            boolean calcAll = GsonHelper.getAsBoolean(json, FAVORITE_CALC_ALL_KEY, false);
+            boolean calcAll = GsonHelper.isBooleanValue(json, FAVORITE_CALC_ALL_KEY)
+                    && json.get(FAVORITE_CALC_ALL_KEY).getAsBoolean();
             if (GsonHelper.isArrayNode(json, FAVORITES_KEY)) {
                 EmiFavorites.load(GsonHelper.getAsJsonArray(json, FAVORITES_KEY), groups, calcAll);
             } else {
-                EmiFavoriteGroups.clear();
+                EmiFavorites.clear();
             }
             EmiSidebars.load(json);
             if (GsonHelper.isObjectNode(json, "recipe_defaults")) {
@@ -160,7 +168,7 @@ public class EmiPersistentData {
             if (GsonHelper.isArrayNode(json, "hidden_stacks")) {
                 EmiHidden.load(GsonHelper.getAsJsonArray(json, "hidden_stacks"));
             }
-            EmiFavoriteGroups.invalidateCalculations();
+
         } catch (Exception e) {
             EmiLog.error("Failed to parse persistent data", e);
         }

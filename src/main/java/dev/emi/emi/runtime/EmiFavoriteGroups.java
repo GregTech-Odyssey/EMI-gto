@@ -15,7 +15,6 @@ import dev.emi.emi.api.EmiHooks;
 import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.FluidEmiStack;
-import dev.emi.emi.api.stack.ItemEmiStack;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.stack.serializer.EmiIngredientSerializer;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
@@ -43,6 +42,7 @@ public final class EmiFavoriteGroups {
 
     public static final class Group {
         final ObjectArrayList<EmiFavorite> members = new ObjectArrayList<>();
+        private final List<EmiFavorite> view = Collections.unmodifiableList(members);
         boolean collapsed;
         boolean craftingChain;
         boolean singleAllowed;
@@ -56,7 +56,7 @@ public final class EmiFavoriteGroups {
         }
 
         public List<EmiFavorite> members() {
-            return Collections.unmodifiableList(members);
+            return view;
         }
 
         public boolean isCollapsed() {
@@ -90,7 +90,6 @@ public final class EmiFavoriteGroups {
         final Reference2IntOpenHashMap<EmiFavorite> displayIndex;
         final Reference2IntOpenHashMap<Group> firstDisplayIndex;
         final Reference2IntOpenHashMap<Group> lastDisplayIndex;
-        final int backingSize;
 
         Snapshot(
                 List<EmiFavorite> displayFavorites,
@@ -98,15 +97,13 @@ public final class EmiFavoriteGroups {
                 Reference2ObjectOpenHashMap<EmiFavorite, Group> memberToGroup,
                 Reference2IntOpenHashMap<EmiFavorite> displayIndex,
                 Reference2IntOpenHashMap<Group> firstDisplayIndex,
-                Reference2IntOpenHashMap<Group> lastDisplayIndex,
-                int backingSize) {
+                Reference2IntOpenHashMap<Group> lastDisplayIndex) {
             this.displayFavorites = displayFavorites;
             this.groups = groups;
             this.memberToGroup = memberToGroup;
             this.displayIndex = displayIndex;
             this.firstDisplayIndex = firstDisplayIndex;
             this.lastDisplayIndex = lastDisplayIndex;
-            this.backingSize = backingSize;
         }
 
         private static Snapshot createEmpty() {
@@ -122,8 +119,7 @@ public final class EmiFavoriteGroups {
                     new Reference2ObjectOpenHashMap<>(0),
                     dispIdx,
                     firstIdx,
-                    lastIdx,
-                    0);
+                    lastIdx);
         }
 
         public @Nullable Group groupOf(EmiFavorite favorite) {
@@ -140,19 +136,11 @@ public final class EmiFavoriteGroups {
     }
 
     public static Snapshot snapshot() {
-        var current = snapshot;
-        if (current.backingSize != EmiFavorites.favorites.size()) {
-            rebuildSnapshot();
-            current = snapshot;
-        }
-        return current;
+        return snapshot;
     }
 
     public static List<EmiFavorite> displayFavorites() {
-        if (GROUPS.isEmpty()) {
-            return EmiFavorites.favorites;
-        }
-        return snapshot().displayFavorites;
+        return snapshot.displayFavorites;
     }
 
     public static List<Group> groups() {
@@ -160,20 +148,16 @@ public final class EmiFavoriteGroups {
     }
 
     public static @Nullable Group groupOf(@Nullable EmiIngredient ingredient) {
-        if (!(ingredient instanceof EmiFavorite fav) || GROUPS.isEmpty()) {
+        if (!(ingredient instanceof EmiFavorite fav)) {
             return null;
         }
         return snapshot().groupOf(fav);
     }
 
     public static int groupIndexOf(EmiFavorite favorite) {
-        if (GROUPS.isEmpty()) return -1;
-        var group = snapshot().groupOf(favorite);
-        if (group == null) return -1;
-        for (int i = 0; i < GROUPS.size(); i++) {
-            if (GROUPS.get(i) == group) return i;
-        }
-        return -1;
+        var current = snapshot;
+        var group = current.groupOf(favorite);
+        return group == null ? -1 : current.groups.indexOf(group);
     }
 
     public static boolean isCalculateAll() {
@@ -255,9 +239,9 @@ public final class EmiFavoriteGroups {
             boolean single = false;
             if (id >= 0 && id < groupMeta.size() && groupMeta.get(id).isJsonObject()) {
                 JsonObject meta = groupMeta.get(id).getAsJsonObject();
-                collapsed = GsonHelper.getAsBoolean(meta, "collapsed", false);
-                chain = GsonHelper.getAsBoolean(meta, "chain", false);
-                single = GsonHelper.getAsBoolean(meta, "single", false);
+                collapsed = GsonHelper.isBooleanValue(meta, "collapsed") && meta.get("collapsed").getAsBoolean();
+                chain = GsonHelper.isBooleanValue(meta, "chain") && meta.get("chain").getAsBoolean();
+                single = GsonHelper.isBooleanValue(meta, "single") && meta.get("single").getAsBoolean();
             }
             if (list.size() >= 2 || chain || single) {
                 GROUPS.add(new Group(list, collapsed, chain, single || list.size() == 1));
@@ -394,7 +378,11 @@ public final class EmiFavoriteGroups {
         var sourceGroup = draggedFav != null ? rawGroupOf(draggedFav) : null;
 
         int rawTarget;
-        if (sourceGroup != null && isDisplayEdgeTouchingGroup(displayEdgeIndex, sourceGroup)) {
+        if (sourceGroup != null && !isDisplayEdgeTouchingGroup(displayEdgeIndex, sourceGroup)) {
+            removeFromGroupAndMove(draggedRaw, displayEdgeIndex);
+            return;
+        }
+        if (sourceGroup != null) {
             rawTarget = displayEdgeToRawIndex(displayEdgeIndex, sourceGroup);
         } else {
             rawTarget = displayEdgeToUngroupedBackingIndex(displayEdgeIndex, sourceGroup);
@@ -539,7 +527,7 @@ public final class EmiFavoriteGroups {
             return Math.max(1L, EmiCraftingChain.satAdd(current, EmiCraftingChain.satMul(step, scrollSteps)));
         } else {
             long sub = EmiCraftingChain.satMul(step, -scrollSteps);
-            return current <= sub ? Math.max(1L, unit == step ? 1L : unit) : current - sub;
+            return current <= sub ? Math.min(current, unit) : current - sub;
         }
     }
 
@@ -560,9 +548,6 @@ public final class EmiFavoriteGroups {
             if (serialized.isEmpty()) return null;
             if (serialized instanceof EmiStack es && fav.getRecipe() != null && fav.getRecipe().getId() != null) {
                 es = es.copy();
-                if (es instanceof ItemEmiStack ies) {
-                    ies.getItemStack().setCount(1);
-                }
                 return new EmiFavorite(es, fav.getRecipe());
             }
             return new EmiFavorite(serialized, null);
@@ -684,8 +669,7 @@ public final class EmiFavoriteGroups {
                     new Reference2ObjectOpenHashMap<>(0),
                     dispIdx,
                     firstIdx,
-                    lastIdx,
-                    backing.size());
+                    lastIdx);
             return;
         }
 
@@ -786,8 +770,7 @@ public final class EmiFavoriteGroups {
                 memberToGroup,
                 dispIdx,
                 firstIdx,
-                lastIdx,
-                backing.size());
+                lastIdx);
     }
 
     private static void appendVisibleGroupMembers(

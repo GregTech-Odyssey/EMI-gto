@@ -1824,6 +1824,7 @@ public class EmiScreenManager {
                 EmiPort.setPositionTexShader();
                 context.setColor(1.0F, 1.0F, 1.0F, 1.0F);
                 int hx = -1, hy = -1;
+                FavoriteGroupDisplay.renderSpaceGroups(context, this, startIndex, mouseX, mouseY, true);
                 batcher.begin(0, 0, 0);
                 int i = startIndex;
                 List<? extends EmiIngredient> stacks = getStacks();
@@ -1855,7 +1856,7 @@ public class EmiScreenManager {
                     }
                 }
                 batcher.draw();
-                FavoriteGroupDisplay.renderSpaceGroups(context, this, startIndex, mouseX, mouseY);
+                FavoriteGroupDisplay.renderSpaceGroups(context, this, startIndex, mouseX, mouseY, false);
                 context.pop();
             }
         }

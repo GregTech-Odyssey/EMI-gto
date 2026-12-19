@@ -127,9 +127,9 @@ public final class CraftingChainTooltipComponent {
 
     public static String formatCompactCount(long value) {
         if (value < 1_000L) return Long.toString(value);
-        if (value < 1_000_000L) return trimDecimal(value, 1_000.0, "k");
-        if (value < 1_000_000_000L) return trimDecimal(value, 1_000_000.0, "M");
-        if (value < 1_000_000_000_000L) return trimDecimal(value, 1_000_000_000.0, "B");
+        if (value < 999_500L) return trimDecimal(value, 1_000.0, "k");
+        if (value < 999_500_000L) return trimDecimal(value, 1_000_000.0, "M");
+        if (value < 999_500_000_000L) return trimDecimal(value, 1_000_000_000.0, "B");
         return trimDecimal(value, 1_000_000_000_000.0, "T");
     }
 

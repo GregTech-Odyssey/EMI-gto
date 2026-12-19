@@ -55,8 +55,12 @@ public final class FavoriteGroupDisplay {
         return draggingGroup && pressedGroup != null;
     }
 
+    private static int pageStartIndex(SidebarPanel panel, ScreenSpace space) {
+        return space == panel.space ? panel.page * space.pageSize : 0;
+    }
+
     public static void renderSpaceGroups(
-            EmiDrawContext context, ScreenSpace space, int startIndex, int mouseX, int mouseY) {
+            EmiDrawContext context, ScreenSpace space, int startIndex, int mouseX, int mouseY, boolean background) {
         if (space.getType() != SidebarType.FAVORITES || space.search || space.pageSize <= 0) {
             return;
         }
@@ -70,8 +74,7 @@ public final class FavoriteGroupDisplay {
         }
 
         boolean shiftHeld = EmiInput.isShiftDown();
-        context.push();
-        context.matrices().translate(0, 0, 210);
+        if (background && !shiftHeld) return;
 
         for (int i = 0; i < snap.groups.size(); i++) {
             var group = snap.groups.get(i);
@@ -90,24 +93,26 @@ public final class FavoriteGroupDisplay {
             boolean groupHover = bracketHover || isSlotInLocalRange(space, firstLocal, lastLocal, mouseX, mouseY);
 
             if (group.isCraftingChain() && shiftHeld && groupHover) {
-                renderShiftGroupSlotBases(context, space, snap.displayFavorites, startIndex, firstLocal, lastLocal, group);
+                renderShiftGroupSlots(context, space, snap.displayFavorites, startIndex, firstLocal, lastLocal, group, background);
             }
 
+            if (background) continue;
+            context.push();
+            context.matrices().translate(0, 0, 210);
             renderGroupContour(context, space, firstLocal, lastLocal, group.isCraftingChain());
             renderGroupBracket(context, space, firstLocal, lastLocal, group, bracketHover);
+            context.pop();
         }
-
-        context.pop();
     }
 
-    private static void renderShiftGroupSlotBases(
+    private static void renderShiftGroupSlots(
             EmiDrawContext context,
             ScreenSpace space,
             List<EmiFavorite> displayFavorites,
             int startIndex,
             int firstLocal,
             int lastLocal,
-            Group group) {
+            Group group, boolean background) {
         var plan = group.plan();
         var summaries = plan.memberSummaries();
         for (int local = firstLocal; local <= lastLocal; local++) {
@@ -119,11 +124,11 @@ public final class FavoriteGroupDisplay {
 
             int sx = space.getRawX(local);
             int sy = space.getRawY(local);
-            if (summary.role() != SlotRole.NONE) {
+            if (background && summary.role() != SlotRole.NONE) {
                 int tint = summary.role() == SlotRole.OUTPUT ? 0x552280EE : 0x5522BB44;
                 context.fill(sx, sy, ENTRY_SIZE, ENTRY_SIZE, tint);
             }
-            if (summary.batches() > 0) {
+            if (!background && summary.batches() > 0) {
                 CraftingChainTooltipComponent.renderMultiplierBadge(context, sx + 1, sy + 1, summary.batches());
             }
         }
@@ -165,26 +170,20 @@ public final class FavoriteGroupDisplay {
         int barWidth = hovered ? 3 : 2;
         int serifWidth = hovered ? 6 : 5;
 
-        if (firstY == lastY || firstX == space.tx) {
-            int top = firstY + 1;
-            int bottom = lastY + ENTRY_SIZE - 1;
-            context.fill(firstX, top, barWidth, bottom - top, color);
-            context.fill(firstX, top, serifWidth, 2, color);
-            context.fill(firstX, bottom - 2, serifWidth, 2, color);
-            if (group.isCollapsed()) {
-                int midY = (top + bottom) / 2 - 1;
-                context.fill(firstX + barWidth, midY, 3, 2, color);
-            }
-        } else {
-            // 首槽不在行首且跨行：在首槽左侧画起始 [，并在后续整行最左侧画跨行 [
-            context.fill(firstX, firstY + 1, barWidth, ENTRY_SIZE - 2, color);
-            context.fill(firstX, firstY + 1, serifWidth, 2, color);
-
-            int wrapTop = firstY + ENTRY_SIZE + 1;
-            int wrapBottom = lastY + ENTRY_SIZE - 1;
-            context.fill(space.tx, wrapTop, barWidth, wrapBottom - wrapTop, color);
-            context.fill(space.tx, wrapTop, serifWidth, 2, color);
-            context.fill(space.tx, wrapBottom - 2, serifWidth, 2, color);
+        int previousX = -1;
+        for (int y = firstY; y <= lastY; y += ENTRY_SIZE) {
+            int row = (y - space.ty) / ENTRY_SIZE;
+            if (space.getWidth(row) == 0) continue;
+            int x = y == firstY ? firstX : space.getX(0, row);
+            boolean top = y == firstY || x != previousX;
+            boolean bottom = y == lastY || space.getWidth(row + 1) == 0 || x != space.getX(0, row + 1);
+            context.fill(x, y + (top ? 1 : 0), barWidth, ENTRY_SIZE - (top ? 1 : 0) - (bottom ? 1 : 0), color);
+            if (top) context.fill(x, y + 1, serifWidth, 2, color);
+            if (bottom) context.fill(x, y + ENTRY_SIZE - 3, serifWidth, 2, color);
+            previousX = bottom ? -1 : x;
+        }
+        if (group.isCollapsed()) {
+            context.fill(firstX + barWidth, firstY + ENTRY_SIZE / 2 - 1, 3, 2, color);
         }
     }
 
@@ -325,7 +324,7 @@ public final class FavoriteGroupDisplay {
                 if (space != null && space.getType() == SidebarType.FAVORITES && !space.search) {
                     int localEdge = clampDisplayEdgeOnPage(panel, space, mx, my);
                     if (localEdge >= 0) {
-                        int globalDispEdge = panel.page * space.pageSize + localEdge;
+                        int globalDispEdge = pageStartIndex(panel, space) + localEdge;
                         EmiFavoriteGroups.moveGroupToDisplayEdge(group, globalDispEdge);
                         EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
                     }
@@ -363,7 +362,7 @@ public final class FavoriteGroupDisplay {
         if (rightAlt) {
             int localEdge = clampDisplayEdgeOnPage(panel, space, mx, my);
             if (localEdge >= 0) {
-                int dispEdge = panel.page * space.pageSize + localEdge;
+                int dispEdge = pageStartIndex(panel, space) + localEdge;
                 EmiFavoriteGroups.removeFromGroupAndMove(draggedStack, dispEdge);
                 EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
             }
@@ -380,7 +379,7 @@ public final class FavoriteGroupDisplay {
 
         int localEdge = clampDisplayEdgeOnPage(panel, space, mx, my);
         if (localEdge >= 0) {
-            int dispEdge = panel.page * space.pageSize + localEdge;
+            int dispEdge = pageStartIndex(panel, space) + localEdge;
             EmiFavoriteGroups.reorderAtDisplayEdge(draggedStack, dispEdge);
             EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
         }
@@ -416,7 +415,7 @@ public final class FavoriteGroupDisplay {
                 }
                 int raw = space.getRawOffsetFromMouse(mx, my);
                 if (raw < 0) continue;
-                int index = raw + (space == panel.space ? space.pageSize * panel.page : 0);
+                int index = raw + pageStartIndex(panel, space);
                 var stacks = space.getStacks();
                 if (index >= 0 && index < stacks.size() && stacks.get(index) instanceof EmiFavorite fav
                         && !(fav instanceof EmiFavorite.Synthetic)) {
@@ -529,7 +528,7 @@ public final class FavoriteGroupDisplay {
         int local = space.getRawOffsetFromMouse(mx, my);
         if (local < 0) return null;
         var disp = EmiFavoriteGroups.displayFavorites();
-        int dispIdx = panel.page * space.pageSize + local;
+        int dispIdx = pageStartIndex(panel, space) + local;
         if (dispIdx < 0 || dispIdx >= disp.size()) return null;
 
         var anchor = disp.get(dispIdx);
@@ -557,7 +556,7 @@ public final class FavoriteGroupDisplay {
 
     private static int clampDisplayEdgeOnPage(SidebarPanel panel, ScreenSpace space, int mx, int my) {
         int dispSize = EmiFavoriteGroups.displayFavorites().size();
-        int pageOffset = panel.page * space.pageSize;
+        int pageOffset = pageStartIndex(panel, space);
         int localEdge = space.getClosestEdge(mx, my);
         if (localEdge + pageOffset > dispSize) {
             localEdge = dispSize - pageOffset;
@@ -597,7 +596,7 @@ public final class FavoriteGroupDisplay {
                 if (space.getType() != SidebarType.FAVORITES || space.search || space.pageSize <= 0) {
                     continue;
                 }
-                int startIndex = space == panel.space ? panel.page * space.pageSize : 0;
+                int startIndex = pageStartIndex(panel, space);
                 int pageEnd = Math.min(startIndex + space.pageSize, snap.displayFavorites.size()) - 1;
                 if (pageEnd < startIndex) continue;
 
@@ -632,7 +631,7 @@ public final class FavoriteGroupDisplay {
                 }
                 int raw = space.getRawOffsetFromMouse(mx, my);
                 if (raw < 0) continue;
-                int dispIdx = raw + (space == panel.space ? panel.page * space.pageSize : 0);
+                int dispIdx = raw + pageStartIndex(panel, space);
                 if (dispIdx >= 0 && dispIdx < snap.displayFavorites.size()) {
                     var g = snap.groupOf(snap.displayFavorites.get(dispIdx));
                     if (g != null) {
@@ -649,17 +648,11 @@ public final class FavoriteGroupDisplay {
         int firstY = space.getRawY(firstLocal);
         int lastY = space.getRawY(lastLocal);
 
-        if (firstY == lastY || firstX == space.tx) {
-            int hitLeft = Math.max(0, firstX - 3);
-            int hitRight = firstX + 5;
-            return mx >= hitLeft && mx < hitRight && my >= firstY && my < lastY + ENTRY_SIZE;
-        }
-        int headLeft = Math.max(0, firstX - 2);
-        if (mx >= headLeft && mx < firstX + 5 && my >= firstY && my < firstY + ENTRY_SIZE) {
-            return true;
-        }
-        int wrapLeft = Math.max(0, space.tx - 3);
-        return mx >= wrapLeft && mx < space.tx + 5 && my >= firstY + ENTRY_SIZE && my < lastY + ENTRY_SIZE;
+        if (my < firstY || my >= lastY + ENTRY_SIZE) return false;
+        int row = (my - space.ty) / ENTRY_SIZE;
+        if (space.getWidth(row) == 0) return false;
+        int x = my < firstY + ENTRY_SIZE ? firstX : space.getX(0, row);
+        return mx >= x - 3 && mx < x + 5;
     }
 
     private static boolean isSlotInLocalRange(ScreenSpace space, int firstLocal, int lastLocal, int mx, int my) {

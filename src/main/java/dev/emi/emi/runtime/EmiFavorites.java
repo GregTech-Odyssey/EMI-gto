@@ -17,7 +17,6 @@ import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.recipe.EmiResolutionRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
-import dev.emi.emi.api.stack.ItemEmiStack;
 import dev.emi.emi.api.stack.serializer.EmiIngredientSerializer;
 import dev.emi.emi.bom.ChanceMaterialCost;
 import dev.emi.emi.bom.FlatMaterialCost;
@@ -54,12 +53,19 @@ public class EmiFavorites {
         return arr;
     }
 
+    public static void clear() {
+        favorites.clear();
+        syntheticFavorites.clear();
+        EmiFavoriteGroups.clear();
+        dev.emi.emi.screen.FavoriteGroupDisplay.resetDragState();
+    }
+
     public static void load(JsonArray arr) {
         load(arr, new JsonArray(), false);
     }
 
     public static void load(JsonArray arr, JsonArray groupMeta, boolean calculateAll) {
-        favorites.clear();
+        clear();
         var groupedMembers = new Int2ObjectLinkedOpenHashMap<ObjectArrayList<EmiFavorite>>();
         for (JsonElement el : arr) {
             if (el.isJsonObject()) {
@@ -78,7 +84,8 @@ public class EmiFavorites {
                     }
                     var fav = new EmiFavorite(ingredient, recipe);
                     favorites.add(fav);
-                    int groupId = GsonHelper.getAsInt(json, "group", -1);
+                    double id = GsonHelper.isNumberValue(json, "group") ? json.get("group").getAsDouble() : -1;
+                    int groupId = id == (int) id ? (int) id : -1;
                     if (groupId >= 0) {
                         groupedMembers.computeIfAbsent(groupId, k -> new ObjectArrayList<>()).add(fav);
                     }
@@ -189,9 +196,6 @@ public class EmiFavorites {
             stack = EmiIngredientSerializer.getDeserialized(EmiIngredientSerializer.getSerialized(stack));
             if (stack instanceof EmiStack es && context != null && context.getId() != null) {
                 es = es.copy();
-                if (es instanceof ItemEmiStack ies) {
-                    ies.getItemStack().setCount(1);
-                }
                 if (!es.isEmpty()) {
                     for (int i = 0; i < favorites.size(); i++) {
                         EmiFavorite fav = favorites.get(i);
