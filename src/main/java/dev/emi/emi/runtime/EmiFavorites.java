@@ -17,22 +17,23 @@ import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.recipe.EmiResolutionRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
-import dev.emi.emi.api.stack.ItemEmiStack;
 import dev.emi.emi.api.stack.serializer.EmiIngredientSerializer;
 import dev.emi.emi.bom.ChanceMaterialCost;
 import dev.emi.emi.bom.FlatMaterialCost;
 import dev.emi.emi.bom.MaterialNode;
 import dev.emi.emi.bom.MaterialTree;
 import dev.emi.emi.bom.TreeCost;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2LongLinkedOpenHashMap;
 
 public class EmiFavorites {
     public static List<EmiFavorite> favorites = new ObjectArrayList<>();
     public static List<EmiFavorite.Synthetic> syntheticFavorites = new ObjectArrayList<>();
-    public static List<EmiFavorite> favoriteSidebar = new CompoundList<>(favorites, syntheticFavorites);
+    public static List<EmiFavorite> favoriteSidebar = new FavoriteSidebarList();
 
     public static JsonArray save() {
+        EmiFavoriteGroups.rebuildSnapshot();
         JsonArray arr = new JsonArray();
         for (EmiFavorite fav : favorites) {
             JsonElement stack = EmiIngredientSerializer.getSerialized(fav.getStack());
@@ -42,14 +43,30 @@ public class EmiFavorites {
                 if (fav.getRecipe() != null && fav.getRecipe().getId() != null) {
                     obj.addProperty("recipe", fav.getRecipe().getId().toString());
                 }
+                int groupIdx = EmiFavoriteGroups.groupIndexOf(fav);
+                if (groupIdx >= 0) {
+                    obj.addProperty("group", groupIdx);
+                }
                 arr.add(obj);
             }
         }
         return arr;
     }
 
-    public static void load(JsonArray arr) {
+    public static void clear() {
         favorites.clear();
+        syntheticFavorites.clear();
+        EmiFavoriteGroups.clear();
+        dev.emi.emi.screen.FavoriteGroupDisplay.resetDragState();
+    }
+
+    public static void load(JsonArray arr) {
+        load(arr, new JsonArray(), false);
+    }
+
+    public static void load(JsonArray arr, JsonArray groupMeta, boolean calculateAll) {
+        clear();
+        var groupedMembers = new Int2ObjectLinkedOpenHashMap<ObjectArrayList<EmiFavorite>>();
         for (JsonElement el : arr) {
             if (el.isJsonObject()) {
                 JsonObject json = el.getAsJsonObject();
@@ -65,10 +82,17 @@ public class EmiFavorites {
                     if (ingredient instanceof EmiStack es) {
                         ingredient = es.copy();
                     }
-                    favorites.add(new EmiFavorite(ingredient, recipe));
+                    var fav = new EmiFavorite(ingredient, recipe);
+                    favorites.add(fav);
+                    double id = GsonHelper.isNumberValue(json, "group") ? json.get("group").getAsDouble() : -1;
+                    int groupId = id == (int) id ? (int) id : -1;
+                    if (groupId >= 0) {
+                        groupedMembers.computeIfAbsent(groupId, k -> new ObjectArrayList<>()).add(fav);
+                    }
                 }
             }
         }
+        EmiFavoriteGroups.loadFromFavorites(groupedMembers, groupMeta, calculateAll);
         EmiHooks.onFavoritesChanged();
     }
 
@@ -84,10 +108,15 @@ public class EmiFavorites {
     }
 
     private static int indexOf(EmiIngredient stack) {
+        for (int i = 0; i < favorites.size(); i++) {
+            if (favorites.get(i) == stack) {
+                return i;
+            }
+        }
         EmiRecipe context = EmiApi.getRecipeContext(stack);
         for (int i = 0; i < favorites.size(); i++) {
             EmiFavorite favorite = favorites.get(i);
-            if (favorite == stack || favorite.getRecipe() == context && favorite.strictEquals(stack)) {
+            if (favorite.getRecipe() == context && favorite.strictEquals(stack)) {
                 return i;
             }
         }
@@ -98,6 +127,7 @@ public class EmiFavorites {
         int index = indexOf(stack);
         if (index != -1) {
             favorites.remove(index);
+            EmiFavoriteGroups.onFavoritesMutated();
             EmiHooks.onFavoritesChanged();
             return true;
         }
@@ -146,6 +176,7 @@ public class EmiFavorites {
         } else {
             favorites.add(offset, favorite);
         }
+        EmiFavoriteGroups.onFavoritesMutated();
         EmiHooks.onFavoritesChanged();
         EmiPersistentData.save();
     }
@@ -165,9 +196,6 @@ public class EmiFavorites {
             stack = EmiIngredientSerializer.getDeserialized(EmiIngredientSerializer.getSerialized(stack));
             if (stack instanceof EmiStack es && context != null && context.getId() != null) {
                 es = es.copy();
-                if (es instanceof ItemEmiStack ies) {
-                    ies.getItemStack().setCount(1);
-                }
                 if (!es.isEmpty()) {
                     for (int i = 0; i < favorites.size(); i++) {
                         EmiFavorite fav = favorites.get(i);
@@ -190,6 +218,7 @@ public class EmiFavorites {
                 favorites.add(new EmiFavorite(stack, null));
             }
         }
+        EmiFavoriteGroups.onFavoritesMutated();
         EmiHooks.onFavoritesChanged();
         EmiPersistentData.save();
     }
@@ -277,25 +306,20 @@ public class EmiFavorites {
         }
     }
 
-    private static class CompoundList<T> extends AbstractList<T> {
-        private List<? extends T> a, b;
-
-        public CompoundList(List<? extends T> a, List<? extends T> b) {
-            this.a = a;
-            this.b = b;
-        }
-
+    private static final class FavoriteSidebarList extends AbstractList<EmiFavorite> {
         @Override
-        public T get(int index) {
-            if (index >= a.size()) {
-                return b.get(index - a.size());
+        public EmiFavorite get(int index) {
+            var primary = EmiFavoriteGroups.displayFavorites();
+            int primarySize = primary.size();
+            if (index >= primarySize) {
+                return syntheticFavorites.get(index - primarySize);
             }
-            return a.get(index);
+            return primary.get(index);
         }
 
         @Override
         public int size() {
-            return a.size() + b.size();
+            return EmiFavoriteGroups.displayFavorites().size() + syntheticFavorites.size();
         }
     }
 }

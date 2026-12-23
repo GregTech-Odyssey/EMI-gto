@@ -14,6 +14,7 @@ import net.minecraft.network.chat.Component;
 import dev.emi.emi.EmiPort;
 import dev.emi.emi.EmiRenderHelper;
 import dev.emi.emi.api.EmiApi;
+import dev.emi.emi.api.EmiHooks;
 import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.render.EmiTooltipComponents;
 import dev.emi.emi.api.stack.EmiIngredient;
@@ -28,7 +29,7 @@ import dev.emi.emi.screen.tooltip.RecipeTooltipComponent;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 public class EmiFavorite implements EmiIngredient, Batchable {
-    protected final EmiIngredient stack;
+    protected EmiIngredient stack;
     protected final @Nullable EmiRecipe recipe;
 
     public EmiFavorite(EmiIngredient stack, @Nullable EmiRecipe recipe) {
@@ -52,6 +53,11 @@ public class EmiFavorite implements EmiIngredient, Batchable {
 
     @Override
     public EmiIngredient setAmount(long amount) {
+        long clamped = Math.max(1L, amount);
+        if (stack.getAmount() != clamped) {
+            var copied = stack.copy();
+            stack = copied != null ? copied.setAmount(clamped) : stack.setAmount(clamped);
+        }
         return this;
     }
 
@@ -77,10 +83,18 @@ public class EmiFavorite implements EmiIngredient, Batchable {
     @Override
     public void render(GuiGraphics raw, int x, int y, float delta, int flags) {
         EmiDrawContext context = EmiDrawContext.wrap(raw);
-        if (recipe != null) {
+        long amount = stack.getAmount();
+        boolean showAmount = recipe != null || amount > 1;
+        if (showAmount) {
             flags |= EmiIngredient.RENDER_AMOUNT;
         }
         stack.render(context.raw(), x, y, delta, flags);
+        if (showAmount && (flags & EmiIngredient.RENDER_AMOUNT) != 0 && amount > 0
+                && !stack.isEmpty() && stack.getEmiStacks().getFirst() instanceof FluidEmiStack fes) {
+            if (!EmiHooks.renderAmount(context.raw(), x, y, fes, amount)) {
+                MicroTextRenderer.render(context, amount, true, 18, x + 17, y + 17);
+            }
+        }
         if ((flags & EmiIngredient.RENDER_INGREDIENT) > 0 && recipe != null) {
             EmiRenderHelper.renderRecipeFavorite(stack, context, x, y);
         }

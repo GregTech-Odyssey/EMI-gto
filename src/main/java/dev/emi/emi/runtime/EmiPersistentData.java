@@ -20,6 +20,8 @@ public class EmiPersistentData {
     public static final File FILE = new File("emi.json");
     public static final Gson GSON = new Gson().newBuilder().setPrettyPrinting().create();
     private static final String FAVORITES_KEY = "favorites";
+    private static final String FAVORITE_GROUPS_KEY = "favorite_groups";
+    private static final String FAVORITE_CALC_ALL_KEY = "favorite_calculate_all";
 
     private static final String LOOKUP_HISTORY_KEY = "lookup_history";
 
@@ -117,7 +119,14 @@ public class EmiPersistentData {
     public static void save() {
         try {
             JsonObject json = new JsonObject();
-            json.add("favorites", EmiFavorites.save());
+            json.add(FAVORITES_KEY, EmiFavorites.save());
+            JsonArray groups = EmiFavoriteGroups.save();
+            if (!groups.isEmpty()) {
+                json.add(FAVORITE_GROUPS_KEY, groups);
+            }
+            if (EmiFavoriteGroups.isCalculateAll()) {
+                json.addProperty(FAVORITE_CALC_ALL_KEY, true);
+            }
             EmiSidebars.save(json);
             json.add("recipe_defaults", BoM.saveAdded());
             json.add("hidden_stacks", EmiHidden.save());
@@ -131,12 +140,21 @@ public class EmiPersistentData {
 
     public static void load() {
         if (!FILE.exists()) {
+            EmiFavorites.clear();
             return;
         }
         try {
+            // GTOLib 在 load() 中重定向此调用，按服务器选择收藏数据。
             JsonObject json = load(new FileReader(FILE), null);
-            if (GsonHelper.isArrayNode(json, "favorites")) {
-                EmiFavorites.load(GsonHelper.getAsJsonArray(json, "favorites"));
+            JsonArray groups = GsonHelper.isArrayNode(json, FAVORITE_GROUPS_KEY)
+                    ? GsonHelper.getAsJsonArray(json, FAVORITE_GROUPS_KEY)
+                    : new JsonArray();
+            boolean calcAll = GsonHelper.isBooleanValue(json, FAVORITE_CALC_ALL_KEY)
+                    && json.get(FAVORITE_CALC_ALL_KEY).getAsBoolean();
+            if (GsonHelper.isArrayNode(json, FAVORITES_KEY)) {
+                EmiFavorites.load(GsonHelper.getAsJsonArray(json, FAVORITES_KEY), groups, calcAll);
+            } else {
+                EmiFavorites.clear();
             }
             EmiSidebars.load(json);
             if (GsonHelper.isObjectNode(json, "recipe_defaults")) {

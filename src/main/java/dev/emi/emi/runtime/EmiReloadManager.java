@@ -51,6 +51,7 @@ public class EmiReloadManager {
     }
 
     public static void clear() {
+        EmiFavorites.clear();
         synchronized (EmiReloadManager.class) {
             loadedResourcesMask = 0;
             clear = true;
@@ -204,7 +205,12 @@ public class EmiReloadManager {
                     step(EmiPort.translatable("emi.reload.baking_recipes"), 15_000);
                     EmiRecipes.bake();
                     BoM.reload();
-                    EmiPersistentData.load();
+                    if (!client.isRunning()) break;
+                    client.executeBlocking(() -> {
+                        if (!restart && !clear && client.level == level && client.isRunning()) EmiPersistentData.load();
+                    });
+                    if (!client.isRunning()) break;
+                    if (restart || clear || client.level != level) continue;
                     step(EmiPort.translatable("emi.reload.baking_search"), 15_000);
                     EmiSearch.bakeAsync();
                     step(EmiPort.translatable("emi.reload.finishing"));

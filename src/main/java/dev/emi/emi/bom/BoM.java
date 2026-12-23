@@ -22,6 +22,7 @@ import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.stack.TagEmiIngredient;
 import dev.emi.emi.api.stack.serializer.EmiIngredientSerializer;
 import dev.emi.emi.data.RecipeDefaults;
+import dev.emi.emi.runtime.EmiFavoriteGroups;
 import dev.emi.emi.runtime.EmiPersistentData;
 
 public class BoM {
@@ -233,6 +234,7 @@ public class BoM {
         if (tree != null) {
             tree.recalculate();
         }
+        EmiFavoriteGroups.invalidateCalculations();
     }
 
     public static enum DefaultStatus {
