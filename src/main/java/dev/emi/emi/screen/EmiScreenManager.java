@@ -1066,6 +1066,15 @@ public class EmiScreenManager {
             }
             if (!pressedStack.isEmpty()) {
                 if (!draggedStack.isEmpty()) {
+                    // A screen widget can occupy an excluded part of the sidebar's rectangle.
+                    if (panel != null) {
+                        for (Bounds bounds : lastExclusion) {
+                            if (bounds.contains(mx, my)) {
+                                panel = null;
+                                break;
+                            }
+                        }
+                    }
                     if (panel != null) {
                         ScreenSpace space = panel.getHoveredSpace(mx, my);
                         if (space != null && space.getType() == SidebarType.FAVORITES) {
