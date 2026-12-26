@@ -248,15 +248,12 @@ public class EmiScreenManager {
         if (lastPlayerInventory == null || Math.abs(System.currentTimeMillis() - lastPlayerInventorySync) >= minDelay) {
             lastPlayerInventorySync = System.currentTimeMillis();
             EmiPlayerInventory inv = EmiPlayerInventory.of(client.player);
-            SidebarPanel searchPanel = getSearchPanel();
             if (!inv.isEqual(lastPlayerInventory)) {
                 lastPlayerInventory = inv;
                 EmiSidebars.craftables = lastPlayerInventory.getCraftables();
-                if (searchPanel != null && searchPanel.space != null) {
-                    searchPanel.space.batcher.repopulate();
-                    if (searchPanel.getType() == SidebarType.CRAFTABLES) {
-                        EmiSearch.update();
-                    }
+                SidebarPanel searchPanel = getSearchPanel();
+                if (searchPanel != null && searchPanel.space != null && searchPanel.getType() == SidebarType.CRAFTABLES) {
+                    EmiSearch.update();
                 }
                 repopulatePanels(SidebarType.CRAFTABLES);
             }

@@ -723,7 +723,8 @@ public class BoMScreen extends Screen {
                 drawLine(context, lx, hy, hx, hy);
                 EmiRecipeCategory cat = node.recipe.getCategory();
                 if (StackBatcher.isEnabled()
-                        && EmiRecipeCategoryProperties.getSimplifiedIcon(cat) instanceof Batchable b) {
+                        && EmiRecipeCategoryProperties.getSimplifiedIcon(cat) instanceof Batchable b
+                        && !b.isUnbatchable()) {
                     batcher.render(b, context.raw(), x - 18 + midOffset, y - 8, delta);
                 } else {
                     cat.renderSimplified(context.raw(), x - 18 + midOffset, y - 8, delta);
