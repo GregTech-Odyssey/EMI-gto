@@ -6,6 +6,7 @@ import dev.emi.emi.registry.EmiTags;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -38,7 +39,11 @@ public class EmiTagKey<T> {
     }
 
     public void recalculate() {
-        registry = Minecraft.getInstance().level.registryAccess().registry(raw.registry()).orElseThrow();
+        refresh(Minecraft.getInstance().level.registryAccess().registry(raw.registry()).orElseThrow());
+    }
+
+    private boolean refresh(Registry<T> registry) {
+        this.registry = registry;
         var holders = registry.getTag(raw).orElse(null);
         cached = new ObjectArrayList<>(holders == null ? 0 : holders.size());
         if (holders != null) {
@@ -51,6 +56,7 @@ public class EmiTagKey<T> {
         }
         cachedSet = new ReferenceOpenHashSet<>(cached.size());
         cachedSet.addAll(cached);
+        return holders != null;
     }
 
     public String idString() {
@@ -155,9 +161,14 @@ public class EmiTagKey<T> {
         return registry.getTagNames().map(EmiTagKey::of);
     }
 
+    private boolean refreshIfPresent(RegistryAccess access) {
+        var current = access.registry(raw.registry()).orElse(null);
+        return current != null && refresh(current);
+    }
+
     public static void reload() {
-        for (EmiTagKey<?> key : KEYS.values()) {
-            key.recalculate();
-        }
+        // TAG_VALUES and plugins use the identity of wrappers for tags that survive a reload.
+        var access = Minecraft.getInstance().level.registryAccess();
+        KEYS.values().removeIf(key -> !key.refreshIfPresent(access));
     }
 }

@@ -1,7 +1,6 @@
 package dev.emi.emi.mixin;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executors;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -26,12 +25,12 @@ public class MinecraftClientMixin {
     private void reloadResources(boolean force, CallbackInfoReturnable<CompletableFuture<Void>> info) {
         CompletableFuture<Void> future = info.getReturnValue();
         if (future != null) {
+            Minecraft client = Minecraft.getInstance();
             future.thenRunAsync(() -> {
-                Minecraft client = Minecraft.getInstance();
                 if (client.level != null && client.level.getRecipeManager() != null) {
                     EmiReloadManager.reload();
                 }
-            }, Executors.newFixedThreadPool(1));
+            }, client);
         }
     }
 

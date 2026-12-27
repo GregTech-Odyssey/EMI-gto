@@ -22,6 +22,8 @@ import dev.emi.emi.screen.EmiScreenManager;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 public class EmiSidebars {
+    private static final int HISTORY_LIMIT = 1024;
+
     public static List<EmiIngredient> craftables = List.of();
     public static List<EmiIngredient> lookupHistory = new ObjectArrayList<>();
     public static List<EmiIngredient> craftHistory = new ObjectArrayList<>();
@@ -45,7 +47,7 @@ public class EmiSidebars {
                 return;
             }
             lookupHistory.remove(stack);
-            lookupHistory.add(0, stack);
+            prepend(lookupHistory, stack);
             EmiPersistentData.save();
             EmiScreenManager.repopulatePanels(SidebarType.LOOKUP_HISTORY);
         }
@@ -58,15 +60,21 @@ public class EmiSidebars {
             }
             EmiIngredient stack = new EmiFavorite.Craftable(recipe);
             craftHistory.removeIf(i -> i instanceof EmiFavorite.Craftable c && c.getRecipe().equals(recipe));
-            craftHistory.add(0, stack);
+            prepend(craftHistory, stack);
             EmiPersistentData.save();
             EmiScreenManager.repopulatePanels(SidebarType.CRAFT_HISTORY);
         }
     }
 
+    private static void prepend(List<EmiIngredient> history, EmiIngredient stack) {
+        if (history.size() == HISTORY_LIMIT)
+            history.removeLast();
+        history.addFirst(stack);
+    }
+
     public static void save(JsonObject json) {
         JsonArray arr = new JsonArray();
-        for (int i = 0; i < 1024; i++) {
+        for (int i = 0; i < HISTORY_LIMIT; i++) {
             if (i >= lookupHistory.size()) {
                 break;
             }
@@ -78,7 +86,7 @@ public class EmiSidebars {
         }
         json.add("lookup_history", arr);
         arr = new JsonArray();
-        for (int i = 0; i < 1024; i++) {
+        for (int i = 0; i < HISTORY_LIMIT; i++) {
             if (i >= craftHistory.size()) {
                 break;
             }
@@ -95,6 +103,8 @@ public class EmiSidebars {
         lookupHistory.clear();
         if (GsonHelper.isArrayNode(json, "lookup_history")) {
             for (JsonElement el : GsonHelper.getAsJsonArray(json, "lookup_history")) {
+                if (lookupHistory.size() == HISTORY_LIMIT)
+                    break;
                 EmiIngredient stack = EmiIngredientSerializer.getDeserialized(el);
                 if (!stack.isEmpty()) {
                     lookupHistory.add(stack);
@@ -104,6 +114,8 @@ public class EmiSidebars {
         craftHistory.clear();
         if (GsonHelper.isArrayNode(json, "craft_history")) {
             for (JsonElement el : GsonHelper.getAsJsonArray(json, "craft_history")) {
+                if (craftHistory.size() == HISTORY_LIMIT)
+                    break;
                 if (GsonHelper.isStringValue(el)) {
                     String s = el.getAsString();
                     if (ResourceLocation.isValidResourceLocation(s)) {

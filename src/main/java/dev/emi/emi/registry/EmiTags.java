@@ -172,13 +172,22 @@ public class EmiTags {
         }
     }
 
-    public static void reload() {
+    public static void clear() {
+        EmiTagKey.CACHE.clear();
+        clearDerivedTags();
+    }
+
+    private static void clearDerivedTags() {
         EmiIngredientCache.clear();
-        EmiTagKey.reload();
         TAGS.clear();
         SORTED_TAGS.clear();
         TAG_VALUES.clear();
         CACHED_TAGS.clear();
+    }
+
+    public static void reload() {
+        clearDerivedTags();
+        EmiTagKey.reload();
         for (Registry<?> registry : ADAPTERS_BY_REGISTRY.keySet()) {
             reloadTags(registry);
         }

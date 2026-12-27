@@ -38,7 +38,7 @@ public class EmiStackList {
             EmiTags.HIDDEN_FROM_RECIPE_VIEWERS);
     public static List<EmiAlias.Baked> registryAliases = new ObjectArrayList<>();
     public static List<Predicate<EmiStack>> invalidators = new ObjectArrayList<>();
-    public static List<EmiStack> stacks = List.of();
+    public static volatile List<EmiStack> stacks = List.of();
     public static List<EmiStack> filteredStacks = List.of();
     private static final O2IOpenCustomCacheHashMap<EmiStack> strictIndices = new O2IOpenCustomCacheHashMap<>(
             new StrictHashStrategy());
@@ -46,8 +46,9 @@ public class EmiStackList {
 
     public static void clear() {
         invalidators.clear();
-        registryAliases.clear();
         stacks = List.of();
+        filteredStacks = List.of();
+        registryAliases = new ObjectArrayList<>();
         strictIndices.clear();
         keyIndices.clear();
     }
