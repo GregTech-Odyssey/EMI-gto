@@ -266,15 +266,12 @@ public class EmiScreenManager {
         if (lastPlayerInventory == null || Math.abs(System.currentTimeMillis() - lastPlayerInventorySync) >= minDelay) {
             lastPlayerInventorySync = System.currentTimeMillis();
             EmiPlayerInventory inv = EmiPlayerInventory.of(client.player);
-            SidebarPanel searchPanel = getSearchPanel();
             if (!inv.isEqual(lastPlayerInventory)) {
                 lastPlayerInventory = inv;
                 EmiSidebars.craftables = lastPlayerInventory.getCraftables();
-                if (searchPanel != null && searchPanel.space != null) {
-                    searchPanel.space.batcher.repopulate();
-                    if (searchPanel.getType() == SidebarType.CRAFTABLES) {
-                        EmiSearch.update();
-                    }
+                SidebarPanel searchPanel = getSearchPanel();
+                if (searchPanel != null && searchPanel.space != null && searchPanel.getType() == SidebarType.CRAFTABLES) {
+                    EmiSearch.update();
                 }
                 repopulatePanels(SidebarType.CRAFTABLES);
             }
@@ -1092,6 +1089,15 @@ public class EmiScreenManager {
             }
             if (!pressedStack.isEmpty()) {
                 if (!draggedStack.isEmpty()) {
+                    // A screen widget can occupy an excluded part of the sidebar's rectangle.
+                    if (panel != null) {
+                        for (Bounds bounds : lastExclusion) {
+                            if (bounds.contains(mx, my)) {
+                                panel = null;
+                                break;
+                            }
+                        }
+                    }
                     if (panel != null) {
                         ScreenSpace space = panel.getHoveredSpace(mx, my);
                         if (space != null && space.getType() == SidebarType.FAVORITES) {
