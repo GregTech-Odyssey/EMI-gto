@@ -115,6 +115,7 @@ public class EmiReloadManager {
                     step(EmiPort.translatable("emi.reload.clearing"));
                     EmiRecipes.clear();
                     EmiStackList.clear();
+                    EmiSearch.clear();
                     EmiIngredientSerializers.clear();
                     EmiExclusionAreas.clear();
                     EmiDragDropHandlers.clear();
@@ -125,6 +126,8 @@ public class EmiReloadManager {
                     EmiTags.ADAPTERS_BY_REGISTRY.clear();
                     EmiScreenBase.clearScreenBoundsProviders();
                     if (clear) {
+                        EmiTags.clear();
+                        EmiSidebars.clearHistory();
                         clear = false;
                         continue;
                     }

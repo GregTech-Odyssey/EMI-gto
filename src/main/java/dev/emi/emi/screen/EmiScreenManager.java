@@ -136,9 +136,13 @@ public class EmiScreenManager {
     }
 
     public static void tick() {
+        if (client.player == null) {
+            clearInteractions();
+            EmiTreeProgress.update(null);
+            return;
+        }
         renderInventories.clear();
-        if (isDisabled() || client.player == null
-                || (EmiScreenBase.getCurrent().isEmpty() && !(client.screen instanceof BoMScreen))) {
+        if (isDisabled() || (EmiScreenBase.getCurrent().isEmpty() && !(client.screen instanceof BoMScreen))) {
             lastPlayerInventory = null;
             inventoryScreen = null;
             EmiTreeProgress.update(null);
@@ -150,6 +154,20 @@ public class EmiScreenManager {
         }
         updateCraftables();
         EmiTreeProgress.update(lastPlayerInventory);
+    }
+
+    public static void clearInteractions() {
+        renderInventories.clear();
+        lastPlayerInventory = null;
+        inventoryScreen = null;
+        searchedStacks = List.of();
+        EmiSidebars.craftables = List.of();
+        lastHoveredCraftable = null;
+        lastHoveredCraftableSturdy = false;
+        lastHoveredCraftableOffset = -1;
+        lastStackTooltipRendered = null;
+        pressedStack = EmiStack.EMPTY;
+        draggedStack = EmiStack.EMPTY;
     }
 
     public static <T extends AbstractContainerMenu> EmiPlayerInventory getRenderInventory(
@@ -872,17 +890,25 @@ public class EmiScreenManager {
     private static final ReferenceOpenHashSet<Slot> OVERLAY_IGNORED_SLOTS = new ReferenceOpenHashSet<>();
     private static final OpenCacheHashSet<EmiStack> OVERLAY_FAVORITES = new OpenCacheHashSet<>();
 
-    @SuppressWarnings({ "rawtypes", "unchecked" })
     private static void renderSlotOverlays(EmiDrawContext context, int mouseX, int mouseY, float delta,
             EmiScreenBase base) {
+        try {
+            drawSlotOverlays(context, base);
+        } finally {
+            // A slot can retain its inventory, player and level after the last frame.
+            OVERLAY_IGNORED_SLOTS.clear();
+            OVERLAY_FAVORITES.clear();
+        }
+    }
+
+    @SuppressWarnings({ "rawtypes", "unchecked" })
+    private static void drawSlotOverlays(EmiDrawContext context, EmiScreenBase base) {
         CompiledQuery query = null;
         if (EmiScreenManager.search.highlight) {
             query = EmiSearch.compiledQuery;
         }
         var ignoredSlots = OVERLAY_IGNORED_SLOTS;
-        ignoredSlots.clear();
         var synfavs = OVERLAY_FAVORITES;
-        synfavs.clear();
         if (BoM.craftingMode && BoM.tree != null) {
             List<EmiFavorite.Synthetic> syntheticFavorites = EmiFavorites.syntheticFavorites;
             for (EmiFavorite.Synthetic fav : syntheticFavorites) {
