@@ -160,8 +160,8 @@ public class StackBatcher {
     }
 
     public void render(EmiIngredient stack, GuiGraphics draw, int x, int y, float delta, int flags) {
-        if (stack instanceof Batchable b && !b.isUnbatchable() && isEnabled()
-                && (flags & EmiIngredient.RENDER_ICON) != 0) {
+        if (isEnabled() && (flags & EmiIngredient.RENDER_ICON) != 0
+                && stack instanceof Batchable b && !b.isUnbatchable()) {
             if (!populated) {
                 try {
                     b.renderForBatch(b.isSideLit() ? imm : unlitFacade, draw, x - this.x, -y - this.y, z, delta);

@@ -33,7 +33,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 public class EmiRecipes {
     public static volatile Worker activeWorker = null;
-    public static EmiRecipeManager manager = Manager.EMPTY;
+    public static volatile EmiRecipeManager manager = Manager.EMPTY;
     public static List<Consumer<Consumer<EmiRecipe>>> lateRecipes = new ObjectArrayList<>();
     public static List<Predicate<EmiRecipe>> invalidators = new ObjectArrayList<>();
 
@@ -91,7 +91,7 @@ public class EmiRecipes {
                 filteredWorkstations.put(entry.getKey(), visible);
         }
         manager = new Manager(categories, filteredWorkstations, filtered, false);
-        setWorker(new Worker(categories, filteredWorkstations, filtered));
+        setWorker(new Worker(manager.getCategories(), filteredWorkstations, filtered));
         EmiLog.info("Baked " + recipes.size() + " recipes in " + (System.currentTimeMillis() - start) + "ms");
     }
 
@@ -221,6 +221,9 @@ public class EmiRecipes {
                         EmiRecipeIndex.indexStack(byOutput, output, recipe, true);
                 }
             }
+            // The sorting pass shares the initial manager's workstations. Only index them once.
+            if (doSort)
+                return;
             for (var stacks : workstations.values()) {
                 if (stacks.size() < 2)
                     continue;
@@ -305,13 +308,20 @@ public class EmiRecipes {
         @Override
         public void run() {
             long startTime = System.currentTimeMillis();
-            Manager manager = new Manager(categories, workstations, recipes, true);
-            if (activeWorker == this) {
-                long endTime = System.currentTimeMillis();
-                EmiLog.info("Baked recipes after reload in " + (endTime - startTime) + "ms");
-                EmiRecipes.manager = manager;
+            try {
+                Manager manager = new Manager(categories, workstations, recipes, true);
+                synchronized (EmiRecipes.class) {
+                    if (activeWorker != this)
+                        return;
+                    EmiRecipes.manager = manager;
+                }
+                EmiLog.info("Baked recipes after reload in " + (System.currentTimeMillis() - startTime) + "ms");
+            } finally {
+                synchronized (EmiRecipes.class) {
+                    if (activeWorker == this)
+                        activeWorker = null;
+                }
             }
-            setWorker(null);
         }
     }
 }

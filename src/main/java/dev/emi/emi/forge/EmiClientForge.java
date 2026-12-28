@@ -25,6 +25,7 @@ import dev.emi.emi.data.EmiData;
 import dev.emi.emi.network.EmiNetwork;
 import dev.emi.emi.registry.EmiTags;
 import dev.emi.emi.runtime.EmiDrawContext;
+import dev.emi.emi.runtime.EmiHistory;
 import dev.emi.emi.runtime.EmiReloadManager;
 import dev.emi.emi.screen.ConfigScreen;
 import dev.emi.emi.screen.EmiScreenBase;
@@ -44,6 +45,8 @@ public class EmiClientForge {
         MinecraftForge.EVENT_BUS.addListener(EmiClientForge::renderScreenBackground);
         MinecraftForge.EVENT_BUS.addListener(EmiClientForge::renderScreenForeground);
         MinecraftForge.EVENT_BUS.addListener(EmiClientForge::postRenderScreen);
+        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.Clone e) -> EmiHistory.clear());
+        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> EmiHistory.clear());
         ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
                 () -> new ConfigScreenHandler.ConfigScreenFactory((client, last) -> new ConfigScreen(last)));
     }

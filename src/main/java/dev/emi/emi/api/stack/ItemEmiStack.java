@@ -108,9 +108,8 @@ public class ItemEmiStack extends EmiStack implements Batchable {
 
     @Override
     public void render(GuiGraphics draw, int x, int y, float delta, int flags) {
-        EmiDrawContext context = EmiDrawContext.wrap(draw);
-        ItemStack stack = getItemStack();
         if ((flags & RENDER_ICON) != 0) {
+            ItemStack stack = getItemStack();
             Lighting.setupFor3DItems();
             draw.renderFakeItem(stack, x, y);
             draw.renderItemDecorations(client.font, stack, x, y, "");
@@ -120,10 +119,10 @@ public class ItemEmiStack extends EmiStack implements Batchable {
             if (amount != 1) {
                 count += amount;
             }
-            EmiRenderHelper.renderAmount(context, x, y, this, amount, EmiPort.literal(count));
+            EmiRenderHelper.renderAmount(EmiDrawContext.wrap(draw), x, y, this, amount, EmiPort.literal(count));
         }
         if ((flags & RENDER_REMAINDER) != 0) {
-            EmiRender.renderRemainderIcon(this, context.raw(), x, y);
+            EmiRender.renderRemainderIcon(this, draw, x, y);
         }
     }
 
@@ -134,9 +133,12 @@ public class ItemEmiStack extends EmiStack implements Batchable {
 
     @Override
     public boolean isUnbatchable() {
+        if (unbatchable) {
+            return true;
+        }
         ItemStack stack = getItemStack();
-        return unbatchable || stack.hasFoil() || stack.isDamaged() || !EmiForgePlatform.canBatch(stack)
-            || client.getItemRenderer().getModel(getItemStack(), null, null, 0).isCustomRenderer();
+        return stack.hasFoil() || stack.isDamaged() || !EmiForgePlatform.canBatch(stack)
+            || client.getItemRenderer().getModel(stack, null, null, 0).isCustomRenderer();
     }
 
     @Override
