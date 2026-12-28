@@ -3,6 +3,9 @@ package dev.emi.emi.runtime;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,7 @@ import dev.emi.emi.api.stack.Comparison;
 import dev.emi.emi.stack.EmiItemKey;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.stack.ItemEmiStack;
+import dev.emi.emi.api.stack.serializer.EmiIngredientSerializer;
 import dev.emi.emi.bom.MaterialNode;
 
 class EmiFavoritesTest {
@@ -31,7 +35,73 @@ class EmiFavoritesTest {
 
     @AfterEach
     void clearFavorites() {
-        EmiFavorites.favorites.clear();
+        EmiFavorites.clear();
+    }
+
+    @Test
+    void clearAndLoadEachNotifyOnceAfterClearingTheVisibleList() {
+        try (var hooks = mockStatic(EmiHooks.class)) {
+            var favorite = new EmiFavorite(ItemEmiStack.ofKey(new EmiItemKey(Items.STICK, null), 1), null);
+            EmiFavorites.favorites.add(favorite);
+            EmiFavoriteGroups.onFavoritesMutated();
+            hooks.when(EmiHooks::onFavoritesChanged).thenAnswer(call -> {
+                assertTrue(EmiFavorites.favorites.isEmpty());
+                assertTrue(EmiFavorites.favoriteSidebar.isEmpty());
+                return null;
+            });
+            EmiFavorites.clear();
+            hooks.verify(EmiHooks::onFavoritesChanged);
+            EmiFavorites.favorites.add(favorite);
+            EmiFavorites.load(new JsonArray());
+            hooks.verify(EmiHooks::onFavoritesChanged, times(2));
+        }
+    }
+
+    @Test
+    void regroupingAndDisbandingPreservesTheUnderlyingFavorites() {
+        var first = new EmiFavorite(ItemEmiStack.ofKey(new EmiItemKey(Items.STONE, null), 1), null);
+        var second = new EmiFavorite(ItemEmiStack.ofKey(new EmiItemKey(Items.STICK, null), 1), null);
+        EmiFavorites.favorites.addAll(List.of(first, second));
+        try (var data = mockStatic(EmiPersistentData.class)) {
+            assertTrue(EmiFavoriteGroups.mergeIntoGroup(first, second, false));
+            var group = EmiFavoriteGroups.groupOf(first);
+            assertSame(group, EmiFavoriteGroups.groupOf(second));
+            EmiFavoriteGroups.toggleCollapsed(group);
+            assertEquals(List.of(first), EmiFavoriteGroups.displayFavorites());
+            assertEquals(2, EmiFavorites.favorites.size());
+            EmiFavoriteGroups.disbandGroup(group);
+            assertTrue(EmiFavoriteGroups.groups().isEmpty());
+            assertEquals(List.of(first, second), EmiFavoriteGroups.displayFavorites());
+            data.verify(EmiPersistentData::save, times(3));
+        }
+    }
+
+    @Test
+    void oldFavoritesAndInvalidGroupMetadataRemainReadable() {
+        var entries = JsonParser.parseString("""
+                [{"stack":"stone","group":0},{"stack":"stick","group":0},{"stack":"brick","group":0.5}]
+                """).getAsJsonArray();
+        var meta = JsonParser.parseString("""
+                [{"chain":[],"collapsed":{},"single":1}]
+                """).getAsJsonArray();
+        try (var serializer = mockStatic(EmiIngredientSerializer.class)) {
+            serializer.when(() -> EmiIngredientSerializer.getDeserialized(any())).thenReturn(
+                    ItemEmiStack.ofKey(new EmiItemKey(Items.STONE, null), 1),
+                    ItemEmiStack.ofKey(new EmiItemKey(Items.STICK, null), 1),
+                    ItemEmiStack.ofKey(new EmiItemKey(Items.BRICK, null), 1));
+            EmiFavorites.load(entries, meta, true);
+            var group = EmiFavoriteGroups.groups().getFirst();
+            assertFalse(group.isCollapsed());
+            assertFalse(group.isCraftingChain());
+            assertEquals(2, group.members().size());
+            assertNull(EmiFavoriteGroups.groupOf(EmiFavorites.favorites.getLast()));
+            assertTrue(EmiFavoriteGroups.isCalculateAll());
+
+            EmiFavorites.load(JsonParser.parseString("[{\"stack\":\"brick\"}]").getAsJsonArray());
+            assertEquals(1, EmiFavoriteGroups.displayFavorites().size());
+            assertTrue(EmiFavoriteGroups.groups().isEmpty());
+            assertFalse(EmiFavoriteGroups.isCalculateAll());
+        }
     }
 
     @Test
@@ -44,7 +114,7 @@ class EmiFavoritesTest {
 
             assertTrue(EmiFavorites.favorites.isEmpty());
             data.verify(EmiPersistentData::save);
-            hooks.verify(EmiHooks::onFavoritesChanged, atLeastOnce());
+            hooks.verify(EmiHooks::onFavoritesChanged);
         }
     }
 

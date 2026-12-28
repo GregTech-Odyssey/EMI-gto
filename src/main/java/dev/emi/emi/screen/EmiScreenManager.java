@@ -99,7 +99,7 @@ public class EmiScreenManager {
     private static Minecraft client = Minecraft.getInstance();
     private static List<? extends EmiIngredient> searchedStacks = List.of();
     private static int lastWidth, lastHeight;
-    private static List<Bounds> lastExclusion;
+    private static List<Bounds> lastExclusion = List.of();
     private static StackBatcher.ClaimedCollection batchers = new StackBatcher.ClaimedCollection();
     private static List<SidebarPanel> panels = List.of(new SidebarPanel(SidebarSide.LEFT, EmiConfig.leftSidebarPages),
             new SidebarPanel(SidebarSide.RIGHT, EmiConfig.rightSidebarPages),
@@ -972,6 +972,13 @@ public class EmiScreenManager {
         return button >= 0 && button < 3;
     }
 
+    static boolean isExcluded(int x, int y) {
+        for (Bounds bounds : lastExclusion) {
+            if (bounds.contains(x, y)) return true;
+        }
+        return false;
+    }
+
     public static boolean mouseScrolled(double mouseX, double mouseY, double amount) {
         EmiScreenBase base = dev.emi.emi.screen.EmiScreenBase.getCurrent();
         if (base.isEmpty()) {
@@ -988,11 +995,7 @@ public class EmiScreenManager {
         if (panel != null) {
             int mx = (int) mouseX;
             int my = (int) mouseY;
-            for (Bounds bounds : EmiExclusionAreas.getExclusion(base)) {
-                if (bounds.contains(mx, my)) {
-                    return false;
-                }
-            }
+            if (isExcluded(mx, my)) return false;
             if (sa != 0 && FavoriteGroupDisplay.mouseScrolled(panels, mouseX, mouseY, sa)) {
                 return true;
             }
@@ -1978,7 +1981,7 @@ public class EmiScreenManager {
             if (base.isEmpty()) {
                 return false;
             }
-            if (this.contains(lastMouseX, lastMouseY)) {
+            if (this.contains(x, y)) {
                 for (Bounds bounds : EmiExclusionAreas.getExclusion(base)) {
                     if (bounds.contains(x, y)) {
                         return false;

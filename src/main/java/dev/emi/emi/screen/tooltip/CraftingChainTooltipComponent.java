@@ -159,15 +159,12 @@ public final class CraftingChainTooltipComponent {
         private final List<AmountEntry> entries;
         private final int baseColor;
         private final int columns;
-        private final int rows;
 
         SummaryGrid(List<AmountEntry> entries, int baseColor) {
             this.entries = entries;
             this.baseColor = baseColor;
             int shown = Math.min(entries.size(), MAX_SUMMARY_DISPLAY);
             this.columns = shown <= 4 ? Math.max(1, shown) : (shown > 16 ? 8 : 6);
-            int baseRows = (shown - 1) / this.columns + 1;
-            this.rows = entries.size() > MAX_SUMMARY_DISPLAY ? baseRows + 1 : baseRows;
         }
 
         @Override

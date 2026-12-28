@@ -54,6 +54,11 @@ public class EmiFavorites {
     }
 
     public static void clear() {
+        clearContents();
+        EmiHooks.onFavoritesChanged();
+    }
+
+    private static void clearContents() {
         favorites.clear();
         syntheticFavorites.clear();
         EmiFavoriteGroups.clear();
@@ -65,7 +70,7 @@ public class EmiFavorites {
     }
 
     public static void load(JsonArray arr, JsonArray groupMeta, boolean calculateAll) {
-        clear();
+        clearContents();
         var groupedMembers = new Int2ObjectLinkedOpenHashMap<ObjectArrayList<EmiFavorite>>();
         for (JsonElement el : arr) {
             if (el.isJsonObject()) {
@@ -189,9 +194,11 @@ public class EmiFavorites {
             stack = craftable.stack;
         }
         if (stack instanceof EmiFavorite f) {
-            if (!removeFavorite(f)) {
-                favorites.add(f);
+            if (removeFavorite(f)) {
+                EmiPersistentData.save();
+                return;
             }
+            favorites.add(f);
         } else {
             stack = EmiIngredientSerializer.getDeserialized(EmiIngredientSerializer.getSerialized(stack));
             if (stack instanceof EmiStack es && context != null && context.getId() != null) {

@@ -16,7 +16,6 @@ import net.minecraft.sounds.SoundEvents;
 import dev.emi.emi.EmiPort;
 import dev.emi.emi.api.render.EmiTooltipComponents;
 import dev.emi.emi.api.stack.EmiIngredient;
-import dev.emi.emi.api.widget.Bounds;
 import dev.emi.emi.config.EmiConfig;
 import dev.emi.emi.config.HelpLevel;
 import dev.emi.emi.config.SidebarType;
@@ -90,9 +89,8 @@ public final class FavoriteGroupDisplay {
             }
 
             boolean bracketHover = isBracketHit(space, firstLocal, lastLocal, mouseX, mouseY);
-            boolean groupHover = bracketHover || isSlotInLocalRange(space, firstLocal, lastLocal, mouseX, mouseY);
-
-            if (group.isCraftingChain() && shiftHeld && groupHover) {
+            if (group.isCraftingChain() && shiftHeld
+                    && (bracketHover || isSlotInLocalRange(space, firstLocal, lastLocal, mouseX, mouseY))) {
                 renderShiftGroupSlots(context, space, snap.displayFavorites, startIndex, firstLocal, lastLocal, group, background);
             }
 
@@ -198,7 +196,7 @@ public final class FavoriteGroupDisplay {
             if (hoveredPanel != null) {
                 ScreenSpace space = hoveredPanel.getHoveredSpace(mouseX, mouseY);
                 if (space != null && space.getType() == SidebarType.FAVORITES && !space.search) {
-                    int localEdge = clampDisplayEdgeOnPage(hoveredPanel, space, mouseX, mouseY);
+                    int localEdge = displayEdge(hoveredPanel, space, mouseX, mouseY) - pageStartIndex(hoveredPanel, space);
                     if (localEdge >= 0) {
                         context.push();
                         context.matrices().translate(0, 0, 220);
@@ -242,7 +240,7 @@ public final class FavoriteGroupDisplay {
             }
         }
 
-        int localEdge = clampDisplayEdgeOnPage(hoveredPanel, space, mouseX, mouseY);
+        int localEdge = displayEdge(hoveredPanel, space, mouseX, mouseY) - pageStartIndex(hoveredPanel, space);
         if (localEdge >= 0) {
             int color = rightAlt ? 0xFFFFAA00 : 0xFF00FFFF;
             context.push();
@@ -322,12 +320,8 @@ public final class FavoriteGroupDisplay {
             if (panel != null) {
                 var space = panel.getHoveredSpace(mx, my);
                 if (space != null && space.getType() == SidebarType.FAVORITES && !space.search) {
-                    int localEdge = clampDisplayEdgeOnPage(panel, space, mx, my);
-                    if (localEdge >= 0) {
-                        int globalDispEdge = pageStartIndex(panel, space) + localEdge;
-                        EmiFavoriteGroups.moveGroupToDisplayEdge(group, globalDispEdge);
-                        EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
-                    }
+                    EmiFavoriteGroups.moveGroupToDisplayEdge(group, displayEdge(panel, space, mx, my));
+                    EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
                 }
             }
             return true;
@@ -360,12 +354,8 @@ public final class FavoriteGroupDisplay {
         boolean rightAlt = isRightAltDown();
 
         if (rightAlt) {
-            int localEdge = clampDisplayEdgeOnPage(panel, space, mx, my);
-            if (localEdge >= 0) {
-                int dispEdge = pageStartIndex(panel, space) + localEdge;
-                EmiFavoriteGroups.removeFromGroupAndMove(draggedStack, dispEdge);
-                EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
-            }
+            EmiFavoriteGroups.removeFromGroupAndMove(draggedStack, displayEdge(panel, space, mx, my));
+            EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
             return true;
         }
 
@@ -377,12 +367,8 @@ public final class FavoriteGroupDisplay {
             return true;
         }
 
-        int localEdge = clampDisplayEdgeOnPage(panel, space, mx, my);
-        if (localEdge >= 0) {
-            int dispEdge = pageStartIndex(panel, space) + localEdge;
-            EmiFavoriteGroups.reorderAtDisplayEdge(draggedStack, dispEdge);
-            EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
-        }
+        EmiFavoriteGroups.reorderAtDisplayEdge(draggedStack, displayEdge(panel, space, mx, my));
+        EmiScreenManager.repopulatePanels(SidebarType.FAVORITES);
         return true;
     }
 
@@ -554,17 +540,10 @@ public final class FavoriteGroupDisplay {
         return new MergeTarget(anchor, local, before);
     }
 
-    private static int clampDisplayEdgeOnPage(SidebarPanel panel, ScreenSpace space, int mx, int my) {
-        int dispSize = EmiFavoriteGroups.displayFavorites().size();
-        int pageOffset = pageStartIndex(panel, space);
-        int localEdge = space.getClosestEdge(mx, my);
-        if (localEdge + pageOffset > dispSize) {
-            localEdge = dispSize - pageOffset;
-        }
-        if (localEdge + pageOffset > space.getStacks().size()) {
-            localEdge = space.getStacks().size() - pageOffset;
-        }
-        return localEdge;
+    private static int displayEdge(SidebarPanel panel, ScreenSpace space, int mx, int my) {
+        // 合成模式可能整页都是临时条目。插入点仍在真实收藏末尾，跨页时不在当前页画插入线。
+        int edge = pageStartIndex(panel, space) + space.getClosestEdge(mx, my);
+        return Math.min(edge, EmiFavoriteGroups.displayFavorites().size());
     }
 
     public static @Nullable SidebarPanel findHoveredFavoritesHeader(List<SidebarPanel> panels, int mx, int my) {
@@ -579,7 +558,7 @@ public final class FavoriteGroupDisplay {
             int top = panel.space.ty - 18;
             int bottom = panel.space.ty;
             if (right > left && mx >= left && mx < right && my >= top && my < bottom) {
-                return panel;
+                return EmiScreenManager.isExcluded(mx, my) ? null : panel;
             }
         }
         return null;
@@ -635,7 +614,7 @@ public final class FavoriteGroupDisplay {
                 if (dispIdx >= 0 && dispIdx < snap.displayFavorites.size()) {
                     var g = snap.groupOf(snap.displayFavorites.get(dispIdx));
                     if (g != null) {
-                        return new GroupHit(panel, space, g);
+                        return EmiScreenManager.isExcluded(mx, my) ? null : new GroupHit(panel, space, g);
                     }
                 }
             }
@@ -652,13 +631,13 @@ public final class FavoriteGroupDisplay {
         int row = (my - space.ty) / ENTRY_SIZE;
         if (space.getWidth(row) == 0) return false;
         int x = my < firstY + ENTRY_SIZE ? firstX : space.getX(0, row);
-        return mx >= x - 3 && mx < x + 5;
+        return mx >= x && mx < x + 5 && !EmiScreenManager.isExcluded(mx, my);
     }
 
     private static boolean isSlotInLocalRange(ScreenSpace space, int firstLocal, int lastLocal, int mx, int my) {
         if (!space.contains(mx, my)) return false;
         int raw = space.getRawOffsetFromMouse(mx, my);
-        return raw >= firstLocal && raw <= lastLocal;
+        return raw >= firstLocal && raw <= lastLocal && !EmiScreenManager.isExcluded(mx, my);
     }
 
     private static boolean isLeftAltDown() {

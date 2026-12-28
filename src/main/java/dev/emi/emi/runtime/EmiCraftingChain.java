@@ -2,6 +2,7 @@ package dev.emi.emi.runtime;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -11,9 +12,13 @@ import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.bom.BoM;
 import it.unimi.dsi.fastutil.objects.Object2DoubleLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
@@ -109,22 +114,42 @@ public final class EmiCraftingChain {
 
     private static class Rate {
         long exactAmount;
-        boolean exact = true;
-        double effective;
+        double expected;
 
         void add(long amount, float chance) {
-            if (exact && chance == 1.0f) {
+            if (chance == 1.0f) {
                 exactAmount = satAdd(exactAmount, amount);
-                effective = exactAmount;
             } else {
-                exact = false;
                 // 使用配方声明的十进制概率，避免 0.1f 放大后多算一份。
-                effective += amount * Double.parseDouble(Float.toString(chance));
+                expected += amount * Double.parseDouble(Float.toString(chance));
             }
         }
 
+        double effective() {
+            return exactAmount + expected;
+        }
+
         long scaled(long batches) {
-            return exact ? satMul(batches, exactAmount) : ceilBatches(batches * effective, 1);
+            return satAdd(satMul(batches, exactAmount), ceilBatches(batches * expected, 1));
+        }
+    }
+
+    // 整数部分保留 long 精度，同种材料跨配方累加概率部分后再取整。
+    private static final class Totals<K> {
+        private final Object2LongLinkedOpenHashMap<K> amounts = new Object2LongLinkedOpenHashMap<>();
+        private final Object2DoubleOpenHashMap<K> chances = new Object2DoubleOpenHashMap<>();
+
+        void add(K key, Rate rate, long batches) {
+            amounts.put(key, satAdd(amounts.getLong(key), satMul(rate.exactAmount, batches)));
+            if (rate.expected > 0) chances.addTo(key, rate.expected * batches);
+        }
+
+        Object2LongLinkedOpenHashMap<K> finish() {
+            for (var entry : chances.object2DoubleEntrySet()) {
+                var key = entry.getKey();
+                amounts.put(key, satAdd(amounts.getLong(key), ceilBatches(entry.getDoubleValue(), 1)));
+            }
+            return amounts;
         }
     }
 
@@ -170,7 +195,7 @@ public final class EmiCraftingChain {
             double sum = 0.0;
             for (int i = 0; i < outputs.size(); i++) {
                 var out = outputs.get(i);
-                if (out.key.equals(key)) sum += out.rate.effective;
+                if (out.key.equals(key)) sum += out.rate.effective();
             }
             return sum;
         }
@@ -179,7 +204,7 @@ public final class EmiCraftingChain {
             double sum = 0.0;
             for (int i = 0; i < inputs.size(); i++) {
                 var in = inputs.get(i);
-                if (key.equals(in.resolvedKey)) sum += in.effective;
+                if (key.equals(in.resolvedKey)) sum += in.effective();
             }
             double net = output - sum;
             return net > roundingTolerance(output) ? net : 0;
@@ -282,7 +307,8 @@ public final class EmiCraftingChain {
 
         var steps = new ObjectArrayList<RecipeStep>(favorites.size());
         var plainDemands = new ObjectArrayList<PlainDemand>();
-        var producedKeys = new LinkedHashMap<StrictKey, Boolean>();
+        // 先按收藏顺序登记主产物对应的配方数，再补入仅作为副产物的键（计数为零）。
+        var primaryCounts = new Object2IntLinkedOpenHashMap<StrictKey>();
 
         for (int i = 0; i < favorites.size(); i++) {
             var fav = favorites.get(i);
@@ -294,7 +320,7 @@ public final class EmiCraftingChain {
                 var step = buildRecipeStep(fav, recipe);
                 if (step != null) {
                     steps.add(step);
-                    producedKeys.putIfAbsent(step.primaryKey, Boolean.TRUE);
+                    primaryCounts.addTo(step.primaryKey, 1);
                 }
             } else {
                 var ing = fav.getStack();
@@ -313,18 +339,18 @@ public final class EmiCraftingChain {
         for (int i = 0; i < steps.size(); i++) {
             var outs = steps.get(i).outputs;
             for (int j = 0; j < outs.size(); j++) {
-                producedKeys.putIfAbsent(outs.get(j).key, Boolean.FALSE);
+                primaryCounts.putIfAbsent(outs.get(j).key, 0);
             }
         }
 
-        var consumedInChain = new LinkedHashMap<StrictKey, Boolean>();
+        var consumedInChain = new ObjectOpenHashSet<StrictKey>();
         for (int i = 0; i < steps.size(); i++) {
             var inputs = steps.get(i).inputs;
             for (int j = 0; j < inputs.size(); j++) {
                 var in = inputs.get(j);
-                in.resolvedKey = resolveInputKey(in, producedKeys);
+                in.resolvedKey = resolveInputKey(in, primaryCounts.keySet());
                 if (in.resolvedKey != null) {
-                    consumedInChain.put(in.resolvedKey, Boolean.TRUE);
+                    consumedInChain.add(in.resolvedKey);
                 }
             }
         }
@@ -344,10 +370,7 @@ public final class EmiCraftingChain {
         boolean anyTargetRecipe = false;
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
-            if (!consumedInChain.containsKey(step.primaryKey)) {
-                step.target = true;
-                anyTargetRecipe = true;
-            } else if (plainTargetByKey.containsKey(step.primaryKey)) {
+            if (!consumedInChain.contains(step.primaryKey) || plainTargetByKey.containsKey(step.primaryKey)) {
                 step.target = true;
                 anyTargetRecipe = true;
             }
@@ -368,27 +391,29 @@ public final class EmiCraftingChain {
             }
         }
 
+        // 单配方沿用普通收藏的目标量。多条同产物配方各自起算，额外缺口由首个有净产出的供应者补足。
+        long[] batches = new long[steps.size()];
         var suppliers = new Object2IntOpenHashMap<StrictKey>();
         suppliers.defaultReturnValue(-1);
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
-            if (step.netYield(step.primaryKey, step.primaryPerBatch.effective) > 0) {
+            double output = step.primaryPerBatch.effective();
+            if (step.netYield(step.primaryKey, output) > 0) {
                 suppliers.putIfAbsent(step.primaryKey, i);
+                if (step.target) {
+                    long requested = primaryCounts.getInt(step.primaryKey) == 1
+                            ? externalTargets.getLong(step.primaryKey)
+                            : Math.max(1L, step.favorite.getAmount());
+                    batches[i] = step.primaryPerBatch.expected == 0
+                            ? Math.ceilDiv(requested, step.primaryPerBatch.exactAmount)
+                            : ceilBatches(requested, output);
+                }
             }
         }
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
             for (var out : step.outputs) {
-                if (step.netYield(out.key, out.rate.effective) > 0) suppliers.putIfAbsent(out.key, i);
-            }
-        }
-
-        long[] batches = new long[steps.size()];
-        for (var entry : externalTargets.object2LongEntrySet()) {
-            int idx = suppliers.getInt(entry.getKey());
-            if (idx >= 0) {
-                var step = steps.get(idx);
-                batches[idx] = Math.max(batches[idx], ceilBatches(entry.getLongValue(), step.outputRate(entry.getKey())));
+                if (step.netYield(out.key, out.rate.effective()) > 0) suppliers.putIfAbsent(out.key, i);
             }
         }
 
@@ -409,12 +434,12 @@ public final class EmiCraftingChain {
                 var step = steps.get(i);
                 for (int j = 0; j < step.outputs.size(); j++) {
                     var out = step.outputs.get(j);
-                    produced.addTo(out.key, b * out.rate.effective);
+                    produced.addTo(out.key, b * out.rate.effective());
                 }
                 for (int j = 0; j < step.inputs.size(); j++) {
                     var in = step.inputs.get(j);
                     if (in.resolvedKey != null) {
-                        demanded.addTo(in.resolvedKey, b * in.effective);
+                        demanded.addTo(in.resolvedKey, b * in.effective());
                     }
                 }
             }
@@ -434,7 +459,7 @@ public final class EmiCraftingChain {
                 if (extraBatches > 0) {
                     batches[supplierIdx] = satAdd(batches[supplierIdx], extraBatches);
                     for (var out : supplier.outputs) {
-                        produced.addTo(out.key, extraBatches * out.rate.effective);
+                        produced.addTo(out.key, extraBatches * out.rate.effective());
                     }
                     changed = true;
                 }
@@ -444,9 +469,9 @@ public final class EmiCraftingChain {
             if (round == maxRounds - 1) batches = firstPass;
         }
 
-        var totalProduced = new Object2LongLinkedOpenHashMap<StrictKey>();
-        var totalConsumed = new Object2LongLinkedOpenHashMap<StrictKey>();
-        var unresolvedInputs = new Object2LongLinkedOpenHashMap<IngredientKey>();
+        var producedTotals = new Totals<StrictKey>();
+        var consumedTotals = new Totals<StrictKey>();
+        var unresolvedTotals = new Totals<IngredientKey>();
 
         for (int i = 0; i < steps.size(); i++) {
             long b = batches[i];
@@ -454,34 +479,31 @@ public final class EmiCraftingChain {
             var step = steps.get(i);
             for (int j = 0; j < step.outputs.size(); j++) {
                 var out = step.outputs.get(j);
-                long amt = out.rate.scaled(b);
-                if (amt > 0) {
-                    totalProduced.put(out.key, satAdd(totalProduced.getLong(out.key), amt));
-                }
+                producedTotals.add(out.key, out.rate, b);
             }
             for (int j = 0; j < step.inputs.size(); j++) {
                 var in = step.inputs.get(j);
-                long amt = in.scaled(b);
-                if (amt <= 0) continue;
                 if (in.resolvedKey != null) {
-                    totalConsumed.put(in.resolvedKey, satAdd(totalConsumed.getLong(in.resolvedKey), amt));
+                    consumedTotals.add(in.resolvedKey, in, b);
                 } else {
-                    var ik = IngredientKey.of(in.ingredient);
-                    unresolvedInputs.put(ik, satAdd(unresolvedInputs.getLong(ik), amt));
+                    unresolvedTotals.add(IngredientKey.of(in.ingredient), in, b);
                 }
             }
         }
 
-        var allKeys = new LinkedHashMap<StrictKey, Boolean>();
-        for (var k : externalTargets.keySet()) allKeys.put(k, Boolean.TRUE);
-        for (var k : totalProduced.keySet()) allKeys.put(k, Boolean.TRUE);
-        for (var k : totalConsumed.keySet()) allKeys.put(k, Boolean.TRUE);
+        var totalProduced = producedTotals.finish();
+        var totalConsumed = consumedTotals.finish();
+        var unresolvedInputs = unresolvedTotals.finish();
+        var allKeys = new ObjectLinkedOpenHashSet<StrictKey>();
+        allKeys.addAll(externalTargets.keySet());
+        allKeys.addAll(totalProduced.keySet());
+        allKeys.addAll(totalConsumed.keySet());
 
         var outputsList = new ObjectArrayList<AmountEntry>();
         var rawInputsList = new ObjectArrayList<AmountEntry>();
         var remaindersList = new ObjectArrayList<AmountEntry>();
 
-        for (var key : allKeys.keySet()) {
+        for (var key : allKeys) {
             long prod = totalProduced.getLong(key);
             long cons = totalConsumed.getLong(key);
             long target = externalTargets.getLong(key);
@@ -643,32 +665,21 @@ public final class EmiCraftingChain {
         return new RecipeStep(favorite, recipe, primaryKey, primaryAccum, outputs, inputs);
     }
 
-    private static @Nullable StrictKey resolveInputKey(InputRate input, LinkedHashMap<StrictKey, Boolean> producedKeys) {
+    private static @Nullable StrictKey resolveInputKey(InputRate input, Set<StrictKey> producedKeys) {
         if (input.singleKey != null) {
             return input.singleKey;
         }
         if (BoM.getRecipe(input.ingredient) instanceof EmiResolutionRecipe err && !err.stack.isEmpty()) {
             var resolved = StrictKey.of(err.stack);
-            if (producedKeys.containsKey(resolved)) {
+            if (producedKeys.contains(resolved)) {
                 return resolved;
             }
         }
         var stacks = input.ingredient.getEmiStacks();
-        for (var entry : producedKeys.entrySet()) {
-            if (!entry.getValue()) continue;
-            var candidate = entry.getKey().stack;
+        for (var key : producedKeys) {
             for (int i = 0; i < stacks.size(); i++) {
-                if (stacks.get(i).isStrictEqual(candidate)) {
-                    return entry.getKey();
-                }
-            }
-        }
-        for (var entry : producedKeys.entrySet()) {
-            if (entry.getValue()) continue;
-            var candidate = entry.getKey().stack;
-            for (int i = 0; i < stacks.size(); i++) {
-                if (stacks.get(i).isStrictEqual(candidate)) {
-                    return entry.getKey();
+                if (stacks.get(i).isStrictEqual(key.stack)) {
+                    return key;
                 }
             }
         }
