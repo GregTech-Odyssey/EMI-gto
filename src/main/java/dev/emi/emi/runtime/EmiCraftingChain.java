@@ -6,19 +6,19 @@ import java.util.Set;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.gto.fastcollection.fastutil.O2OOpenCacheHashMap;
+
 import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.recipe.EmiResolutionRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.bom.BoM;
-import it.unimi.dsi.fastutil.objects.Object2DoubleLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
@@ -144,6 +144,23 @@ public final class EmiCraftingChain {
             if (rate.expected > 0) chances.addTo(key, rate.expected * batches);
         }
 
+        void clear() {
+            amounts.clear();
+            chances.clear();
+        }
+
+        long missingBatches(K key, Totals<K> produced, Rate netYield) {
+            long deficit = amounts.getLong(key) - produced.amounts.getLong(key);
+            double expectedDemand = chances.getDouble(key);
+            double expectedOutput = produced.chances.getDouble(key);
+            if (expectedDemand == 0 && expectedOutput == 0 && netYield.expected == 0) {
+                return deficit > 0 ? Math.ceilDiv(deficit, netYield.exactAmount) : 0;
+            }
+            double missing = deficit + (expectedDemand - expectedOutput);
+            return missing > roundingTolerance(amounts.getLong(key) + expectedDemand)
+                    ? ceilBatches(missing, netYield.effective()) : 0;
+        }
+
         Object2LongLinkedOpenHashMap<K> finish() {
             for (var entry : chances.object2DoubleEntrySet()) {
                 var key = entry.getKey();
@@ -191,25 +208,25 @@ public final class EmiCraftingChain {
             this.inputs = inputs;
         }
 
-        double outputRate(StrictKey key) {
-            double sum = 0.0;
-            for (int i = 0; i < outputs.size(); i++) {
-                var out = outputs.get(i);
-                if (out.key.equals(key)) sum += out.rate.effective();
+        @Nullable Rate netYield(StrictKey key, Rate output) {
+            long consumed = 0;
+            double expected = 0;
+            for (var input : inputs) {
+                if (key.equals(input.resolvedKey)) {
+                    consumed = satAdd(consumed, input.exactAmount);
+                    expected += input.expected;
+                }
             }
-            return sum;
-        }
-
-        double netYield(StrictKey key, double output) {
-            double sum = 0.0;
-            for (int i = 0; i < inputs.size(); i++) {
-                var in = inputs.get(i);
-                if (key.equals(in.resolvedKey)) sum += in.effective();
-            }
-            double net = output - sum;
-            return net > roundingTolerance(output) ? net : 0;
+            if (consumed == 0 && expected == 0) return output;
+            var net = new Rate();
+            net.exactAmount = output.exactAmount - consumed;
+            net.expected = output.expected - expected;
+            if (net.expected == 0) return net.exactAmount > 0 ? net : null;
+            return net.effective() > roundingTolerance(output.effective()) ? net : null;
         }
     }
+
+    private record Supplier(int index, Rate netYield) {}
 
     private record PlainDemand(EmiFavorite favorite, EmiIngredient ingredient, @Nullable StrictKey singleKey, long amount) {}
 
@@ -343,18 +360,6 @@ public final class EmiCraftingChain {
             }
         }
 
-        var consumedInChain = new ObjectOpenHashSet<StrictKey>();
-        for (int i = 0; i < steps.size(); i++) {
-            var inputs = steps.get(i).inputs;
-            for (int j = 0; j < inputs.size(); j++) {
-                var in = inputs.get(j);
-                in.resolvedKey = resolveInputKey(in, primaryCounts.keySet());
-                if (in.resolvedKey != null) {
-                    consumedInChain.add(in.resolvedKey);
-                }
-            }
-        }
-
         var plainTargetByKey = new Object2LongLinkedOpenHashMap<StrictKey>();
         var plainTagTargets = new Object2LongLinkedOpenHashMap<IngredientKey>();
         for (int i = 0; i < plainDemands.size(); i++) {
@@ -367,17 +372,7 @@ public final class EmiCraftingChain {
             }
         }
 
-        boolean anyTargetRecipe = false;
-        for (int i = 0; i < steps.size(); i++) {
-            var step = steps.get(i);
-            if (!consumedInChain.contains(step.primaryKey) || plainTargetByKey.containsKey(step.primaryKey)) {
-                step.target = true;
-                anyTargetRecipe = true;
-            }
-        }
-        if (!anyTargetRecipe && !steps.isEmpty()) {
-            steps.getFirst().target = true;
-        }
+        markTargets(steps, primaryCounts.keySet(), plainTargetByKey.keySet());
 
         var externalTargets = new Object2LongLinkedOpenHashMap<StrictKey>();
         for (var entry : plainTargetByKey.object2LongEntrySet()) {
@@ -393,73 +388,65 @@ public final class EmiCraftingChain {
 
         // 单配方沿用普通收藏的目标量。多条同产物配方各自起算，额外缺口由首个有净产出的供应者补足。
         long[] batches = new long[steps.size()];
-        var suppliers = new Object2IntOpenHashMap<StrictKey>();
-        suppliers.defaultReturnValue(-1);
+        var suppliers = new O2OOpenCacheHashMap<StrictKey, Supplier>();
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
-            double output = step.primaryPerBatch.effective();
-            if (step.netYield(step.primaryKey, output) > 0) {
-                suppliers.putIfAbsent(step.primaryKey, i);
-                if (step.target) {
-                    long requested = primaryCounts.getInt(step.primaryKey) == 1
-                            ? externalTargets.getLong(step.primaryKey)
-                            : Math.max(1L, step.favorite.getAmount());
-                    batches[i] = step.primaryPerBatch.expected == 0
-                            ? Math.ceilDiv(requested, step.primaryPerBatch.exactAmount)
-                            : ceilBatches(requested, output);
-                }
+            var output = step.primaryPerBatch;
+            var net = step.netYield(step.primaryKey, output);
+            if (net == null) continue;
+            suppliers.putIfAbsent(step.primaryKey, new Supplier(i, net));
+            if (step.target) {
+                long requested = primaryCounts.getInt(step.primaryKey) == 1
+                        ? externalTargets.getLong(step.primaryKey)
+                        : Math.max(1L, step.favorite.getAmount());
+                batches[i] = output.expected == 0
+                        ? Math.ceilDiv(requested, output.exactAmount)
+                        : ceilBatches(requested, output.effective());
             }
         }
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
             for (var out : step.outputs) {
-                if (step.netYield(out.key, out.rate.effective()) > 0) suppliers.putIfAbsent(out.key, i);
+                if (suppliers.containsKey(out.key)) continue;
+                var net = step.netYield(out.key, out.rate);
+                if (net != null) suppliers.put(out.key, new Supplier(i, net));
             }
         }
 
         // shortcut: 回收链额外允许 512 轮迭代，未收敛时退回首次展开的缺料结果，避免无解环无限增产。
         int maxRounds = steps.size() * 2 + 512;
         long[] firstPass = null;
-        var produced = new Object2DoubleLinkedOpenHashMap<StrictKey>();
-        var demanded = new Object2DoubleLinkedOpenHashMap<StrictKey>();
+        var produced = new Totals<StrictKey>();
+        var demanded = new Totals<StrictKey>();
         for (int round = 0; round < maxRounds; round++) {
             produced.clear();
             demanded.clear();
-            for (var entry : externalTargets.object2LongEntrySet()) {
-                demanded.put(entry.getKey(), (double) entry.getLongValue());
-            }
+            demanded.amounts.putAll(externalTargets);
             for (int i = 0; i < steps.size(); i++) {
                 long b = batches[i];
                 if (b <= 0) continue;
                 var step = steps.get(i);
                 for (int j = 0; j < step.outputs.size(); j++) {
                     var out = step.outputs.get(j);
-                    produced.addTo(out.key, b * out.rate.effective());
+                    produced.add(out.key, out.rate, b);
                 }
                 for (int j = 0; j < step.inputs.size(); j++) {
                     var in = step.inputs.get(j);
                     if (in.resolvedKey != null) {
-                        demanded.addTo(in.resolvedKey, b * in.effective());
+                        demanded.add(in.resolvedKey, in, b);
                     }
                 }
             }
 
             boolean changed = false;
-            for (var entry : demanded.object2DoubleEntrySet()) {
-                var key = entry.getKey();
-                double deficit = entry.getDoubleValue() - produced.getDouble(key);
-                if (deficit <= roundingTolerance(entry.getDoubleValue())) continue;
-
-                int supplierIdx = suppliers.getInt(key);
-                if (supplierIdx < 0) continue;
-                var supplier = steps.get(supplierIdx);
-                double netYield = supplier.netYield(key, supplier.outputRate(key));
-
-                long extraBatches = ceilBatches(deficit, netYield);
+            for (var key : demanded.amounts.keySet()) {
+                var supplier = suppliers.get(key);
+                if (supplier == null) continue;
+                long extraBatches = demanded.missingBatches(key, produced, supplier.netYield);
                 if (extraBatches > 0) {
-                    batches[supplierIdx] = satAdd(batches[supplierIdx], extraBatches);
-                    for (var out : supplier.outputs) {
-                        produced.addTo(out.key, extraBatches * out.rate.effective());
+                    batches[supplier.index] = satAdd(batches[supplier.index], extraBatches);
+                    for (var out : steps.get(supplier.index).outputs) {
+                        produced.add(out.key, out.rate, extraBatches);
                     }
                     changed = true;
                 }
@@ -586,6 +573,54 @@ public final class EmiCraftingChain {
         }
 
         return new Plan(outputsList, rawInputsList, remaindersList, breakdowns, memberSummaries);
+    }
+
+    // 只有实际产出并被消费的材料才连接配方。共享外购原料不会让独立回收链失去目标。
+    private static void markTargets(ObjectArrayList<RecipeStep> steps, Set<StrictKey> produced, Set<StrictKey> explicit) {
+        var firstConsumer = new Object2IntOpenHashMap<StrictKey>();
+        firstConsumer.defaultReturnValue(-1);
+        int[] parents = new int[steps.size()];
+        for (int i = 0; i < steps.size(); i++) {
+            parents[i] = i;
+            for (var input : steps.get(i).inputs) {
+                input.resolvedKey = resolveInputKey(input, produced);
+                if (input.resolvedKey != null && produced.contains(input.resolvedKey)) {
+                    int other = firstConsumer.putIfAbsent(input.resolvedKey, i);
+                    if (other >= 0) connect(parents, i, other);
+                }
+            }
+        }
+        for (int i = 0; i < steps.size(); i++) {
+            var step = steps.get(i);
+            step.target = !firstConsumer.containsKey(step.primaryKey) || explicit.contains(step.primaryKey);
+            for (var output : step.outputs) {
+                int consumer = firstConsumer.getInt(output.key);
+                if (consumer >= 0) connect(parents, i, consumer);
+            }
+        }
+
+        // 无自然目标的闭环以该连通分量内第一条收藏为目标。
+        boolean[] hasTarget = new boolean[steps.size()];
+        for (int i = 0; i < steps.size(); i++) {
+            if (steps.get(i).target) hasTarget[root(parents, i)] = true;
+        }
+        for (int i = 0; i < steps.size(); i++) {
+            if (parents[i] == i && !hasTarget[i]) steps.get(i).target = true;
+        }
+    }
+
+    private static void connect(int[] parents, int a, int b) {
+        int first = root(parents, a);
+        int second = root(parents, b);
+        parents[Math.max(first, second)] = Math.min(first, second);
+    }
+
+    private static int root(int[] parents, int index) {
+        while (parents[index] != index) {
+            parents[index] = parents[parents[index]];
+            index = parents[index];
+        }
+        return index;
     }
 
     private static SlotRole classifyOutputRole(

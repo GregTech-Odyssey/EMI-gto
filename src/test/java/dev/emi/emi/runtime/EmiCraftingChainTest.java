@@ -107,6 +107,46 @@ class EmiCraftingChainTest {
         assertEquals(900, plan.memberSummaries().get(cycle).batches());
     }
 
+    @Test
+    void keepsExactIntermediateBatchesWhenTheLastBatchIsPartiallyUsed() {
+        long amount = (1L << 54) + 1;
+        var intermediate = recipe(List.of(), stack(Items.STONE).setAmount(2));
+        var target = recipe(List.of(stack(Items.STONE)), stack(Items.BRICK));
+        target.setAmount(amount);
+        var plan = EmiCraftingChain.calculate(List.of(intermediate, target));
+
+        assertEquals(Math.ceilDiv(amount, 2L), plan.memberSummaries().get(intermediate).batches());
+        assertTrue(plan.rawInputs().isEmpty());
+        assertEquals(1, plan.remainders().getFirst().amount());
+    }
+
+    @Test
+    void keepsSingleUnitNetYieldOfLargeIntegerRecipe() {
+        long consumed = 1L << 54;
+        var supplier = recipe(List.of(stack(Items.STONE).setAmount(consumed)), stack(Items.STONE).setAmount(consumed + 1));
+        var target = recipe(List.of(stack(Items.STONE)), stack(Items.BRICK));
+        var plan = EmiCraftingChain.calculate(List.of(supplier, target));
+
+        assertEquals(1, plan.memberSummaries().get(supplier).batches());
+        assertTrue(plan.rawInputs().isEmpty());
+        assertTrue(plan.remainders().isEmpty());
+    }
+
+    @Test
+    void keepsEachIndependentRecyclingTargetAlongsideAnUnrelatedRecipe() {
+        var unrelated = recipe(List.of(stack(Items.COAL)), stack(Items.STICK));
+        var first = recipe(List.of(stack(Items.STONE), stack(Items.COAL)), stack(Items.BRICK).setAmount(2));
+        var firstLoop = recipe(List.of(stack(Items.BRICK)), stack(Items.STONE));
+        var second = recipe(List.of(stack(Items.CLAY_BALL)), stack(Items.DIAMOND).setAmount(2));
+        var secondLoop = recipe(List.of(stack(Items.DIAMOND)), stack(Items.CLAY_BALL));
+        var plan = EmiCraftingChain.calculate(List.of(unrelated, first, second, firstLoop, secondLoop));
+
+        assertEquals(3, plan.outputs().size());
+        assertEquals(2, plan.memberSummaries().get(first).batches());
+        assertEquals(2, plan.memberSummaries().get(second).batches());
+        assertEquals(3, plan.rawInputs().getFirst().amount());
+    }
+
     private EmiStack stack(Item item) {
         return ItemEmiStack.ofKey(keys.computeIfAbsent(item, (Item value) -> new EmiItemKey(value, null)), 1);
     }

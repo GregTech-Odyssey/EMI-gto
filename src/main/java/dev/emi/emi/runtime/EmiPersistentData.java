@@ -146,6 +146,8 @@ public class EmiPersistentData {
         try {
             // GTOLib 在 load() 中重定向此调用，按服务器选择收藏数据。
             JsonObject json = load(new FileReader(FILE), null);
+            // 折叠组在加载收藏时立即计算并缓存合成链，须先恢复当前服务器的标签选材。
+            BoM.loadAdded(GsonHelper.getAsJsonObject(json, RECIPE_DEFAULTS_KEY, new JsonObject()));
             JsonArray groups = GsonHelper.isArrayNode(json, FAVORITE_GROUPS_KEY)
                     ? GsonHelper.getAsJsonArray(json, FAVORITE_GROUPS_KEY)
                     : new JsonArray();
@@ -157,9 +159,6 @@ public class EmiPersistentData {
                 EmiFavorites.clear();
             }
             EmiSidebars.load(json);
-            if (GsonHelper.isObjectNode(json, "recipe_defaults")) {
-                BoM.loadAdded(GsonHelper.getAsJsonObject(json, "recipe_defaults"));
-            }
             if (GsonHelper.isArrayNode(json, "hidden_stacks")) {
                 EmiHidden.load(GsonHelper.getAsJsonArray(json, "hidden_stacks"));
             }
