@@ -67,7 +67,7 @@ public class EmiSidebars {
     }
 
     private static void prepend(List<EmiIngredient> history, EmiIngredient stack) {
-        if (history.size() == HISTORY_LIMIT)
+        while (history.size() >= HISTORY_LIMIT)
             history.removeLast();
         history.addFirst(stack);
     }
@@ -99,8 +99,13 @@ public class EmiSidebars {
         json.add("craft_history", arr);
     }
 
-    public static void load(JsonObject json) {
+    static void clearHistory() {
         lookupHistory.clear();
+        craftHistory.clear();
+    }
+
+    public static void load(JsonObject json) {
+        clearHistory();
         if (GsonHelper.isArrayNode(json, "lookup_history")) {
             for (JsonElement el : GsonHelper.getAsJsonArray(json, "lookup_history")) {
                 if (lookupHistory.size() == HISTORY_LIMIT)
@@ -111,7 +116,6 @@ public class EmiSidebars {
                 }
             }
         }
-        craftHistory.clear();
         if (GsonHelper.isArrayNode(json, "craft_history")) {
             for (JsonElement el : GsonHelper.getAsJsonArray(json, "craft_history")) {
                 if (craftHistory.size() == HISTORY_LIMIT)

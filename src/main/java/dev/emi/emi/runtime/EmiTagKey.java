@@ -12,6 +12,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.material.Fluid;
 import org.jetbrains.annotations.Nullable;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,12 +26,12 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 // Wrapper around TagKeys
 public class EmiTagKey<T> {
     private static final Reference2ObjectOpenHashMap<TagKey<?>, EmiTagKey<?>> KEYS = new Reference2ObjectOpenHashMap<>();
-    public static final Map<TagKey<?>, EmiTagKey<?>> CACHE = KEYS;
+    public static final Map<TagKey<?>, EmiTagKey<?>> CACHE = Collections.synchronizedMap(KEYS);
     private final TagKey<T> raw;
-    private Registry<T> registry;
-    private ObjectArrayList<T> cached;
-    private ReferenceOpenHashSet<T> cachedSet;
+    private volatile Contents<T> contents;
     private final String idString;
+
+    private record Contents<T>(Registry<T> registry, ObjectArrayList<T> values, ReferenceOpenHashSet<T> set) {}
 
     private EmiTagKey(TagKey<T> raw) {
         this.raw = raw;
@@ -43,9 +44,8 @@ public class EmiTagKey<T> {
     }
 
     private boolean refresh(Registry<T> registry) {
-        this.registry = registry;
         var holders = registry.getTag(raw).orElse(null);
-        cached = new ObjectArrayList<>(holders == null ? 0 : holders.size());
+        var cached = new ObjectArrayList<T>(holders == null ? 0 : holders.size());
         if (holders != null) {
             boolean fluidRegistry = registry == EmiPort.getFluidRegistry();
             for (var holder : holders) {
@@ -54,8 +54,9 @@ public class EmiTagKey<T> {
                     cached.add(value);
             }
         }
-        cachedSet = new ReferenceOpenHashSet<>(cached.size());
+        var cachedSet = new ReferenceOpenHashSet<T>(cached.size());
         cachedSet.addAll(cached);
+        contents = new Contents<>(registry, cached, cachedSet);
         return holders != null;
     }
 
@@ -76,20 +77,20 @@ public class EmiTagKey<T> {
     }
 
     public @NotNull Registry<T> registry() {
-        return registry;
+        return contents.registry;
     }
 
     public Stream<T> stream() {
         // Compatibility boundary for integrations; internal consumers use the cached collections.
-        return cached.stream();
+        return contents.values.stream();
     }
 
     public @NotNull @UnmodifiableView List<@NotNull T> getList() {
-        return cached;
+        return contents.values;
     }
 
     public @NotNull @UnmodifiableView Set<@NotNull T> getSet() {
-        return cachedSet;
+        return contents.set;
     }
 
     public Component getTagName() {
@@ -150,7 +151,7 @@ public class EmiTagKey<T> {
 
     @SuppressWarnings("unchecked")
     public static <T> EmiTagKey<T> of(TagKey<T> raw) {
-        return (EmiTagKey<T>) KEYS.computeIfAbsent(raw, (TagKey<?> key) -> new EmiTagKey<>(key));
+        return (EmiTagKey<T>) CACHE.computeIfAbsent(raw, key -> new EmiTagKey<>(key));
     }
 
     public static <T> EmiTagKey<T> of(Registry<T> registry, ResourceLocation id) {
@@ -169,6 +170,8 @@ public class EmiTagKey<T> {
     public static void reload() {
         // TAG_VALUES and plugins use the identity of wrappers for tags that survive a reload.
         var access = Minecraft.getInstance().level.registryAccess();
-        KEYS.values().removeIf(key -> !key.refreshIfPresent(access));
+        synchronized (CACHE) {
+            KEYS.values().removeIf(key -> !key.refreshIfPresent(access));
+        }
     }
 }

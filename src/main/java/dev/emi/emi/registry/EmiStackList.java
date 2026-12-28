@@ -36,10 +36,10 @@ public class EmiStackList {
             EmiTags.HIDDEN_FROM_RECIPE_VIEWERS);
     private static final TagKey<Fluid> FLUID_HIDDEN = TagKey.create(EmiPort.getFluidRegistry().key(),
             EmiTags.HIDDEN_FROM_RECIPE_VIEWERS);
-    public static List<EmiAlias.Baked> registryAliases = new ObjectArrayList<>();
+    public static volatile List<EmiAlias.Baked> registryAliases = new ObjectArrayList<>();
     public static List<Predicate<EmiStack>> invalidators = new ObjectArrayList<>();
     public static volatile List<EmiStack> stacks = List.of();
-    public static List<EmiStack> filteredStacks = List.of();
+    public static volatile List<EmiStack> filteredStacks = List.of();
     private static final O2IOpenCustomCacheHashMap<EmiStack> strictIndices = new O2IOpenCustomCacheHashMap<>(
             new StrictHashStrategy());
     private static final O2IOpenCacheHashMap<Object> keyIndices = new O2IOpenCacheHashMap<>();

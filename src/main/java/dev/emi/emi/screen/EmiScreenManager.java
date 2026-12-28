@@ -136,13 +136,15 @@ public class EmiScreenManager {
     }
 
     public static void tick() {
+        if (client.player == null) {
+            clearInteractions();
+            EmiTreeProgress.update(null);
+            return;
+        }
         renderInventories.clear();
-        if (isDisabled() || client.player == null
-                || (EmiScreenBase.getCurrent().isEmpty() && !(client.screen instanceof BoMScreen))) {
+        if (isDisabled() || (EmiScreenBase.getCurrent().isEmpty() && !(client.screen instanceof BoMScreen))) {
             lastPlayerInventory = null;
             inventoryScreen = null;
-            if (client.player == null)
-                searchedStacks = List.of();
             EmiTreeProgress.update(null);
             return;
         }
@@ -152,6 +154,20 @@ public class EmiScreenManager {
         }
         updateCraftables();
         EmiTreeProgress.update(lastPlayerInventory);
+    }
+
+    public static void clearInteractions() {
+        renderInventories.clear();
+        lastPlayerInventory = null;
+        inventoryScreen = null;
+        searchedStacks = List.of();
+        EmiSidebars.craftables = List.of();
+        lastHoveredCraftable = null;
+        lastHoveredCraftableSturdy = false;
+        lastHoveredCraftableOffset = -1;
+        lastStackTooltipRendered = null;
+        pressedStack = EmiStack.EMPTY;
+        draggedStack = EmiStack.EMPTY;
     }
 
     public static <T extends AbstractContainerMenu> EmiPlayerInventory getRenderInventory(

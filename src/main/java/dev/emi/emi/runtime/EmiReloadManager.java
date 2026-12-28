@@ -127,6 +127,7 @@ public class EmiReloadManager {
                     EmiScreenBase.clearScreenBoundsProviders();
                     if (clear) {
                         EmiTags.clear();
+                        EmiSidebars.clearHistory();
                         clear = false;
                         continue;
                     }

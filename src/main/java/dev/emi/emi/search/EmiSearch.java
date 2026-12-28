@@ -51,6 +51,9 @@ public class EmiSearch {
     public static volatile boolean searchBaked;
     public static volatile boolean searchBaking;
     private static final Object BAKE_LOCK = new Object();
+    // GTOLib 在无参 bake() 返回时检查 searchBaked，异步结果须在返回后再发布。
+    // 仅持有 BAKE_LOCK 的构建线程访问，登出清理不等待索引构建。
+    private static BakeRequest pendingBake;
     private static volatile String bakedKey;
     private static volatile List<EmiStack> bakedSource;
 
@@ -75,34 +78,36 @@ public class EmiSearch {
         worker.start();
     }
 
-    private static void bakeSearch(List<EmiStack> source) {
+    static void bakeSearch(List<EmiStack> source) {
         synchronized (BAKE_LOCK) {
             if (source != EmiStackList.stacks)
                 return;
             var key = searchKey();
             if (searchBaked && source == bakedSource && key.equals(bakedKey))
                 return;
-            boolean appendItemModId = EmiConfig.appendItemModId;
             searchBaking = true;
+            pendingBake = new BakeRequest(source);
             try {
                 bake();
                 synchronized (EmiSearch.class) {
-                    if (source != EmiStackList.stacks)
+                    if (source != EmiStackList.stacks || pendingBake.index == null)
                         return;
+                    pendingBake.index.publish();
                     bakedSource = source;
                     bakedKey = key;
                     searchBaked = true;
                 }
             } catch (Throwable error) {
                 EmiLog.error("Error when baking search:", error);
+                return;
             } finally {
-                EmiConfig.appendItemModId = appendItemModId;
+                pendingBake = null;
                 searchBaking = false;
             }
         }
         var client = net.minecraft.client.Minecraft.getInstance();
         client.execute(() -> {
-            if (client.level != null && source == EmiStackList.stacks)
+            if (client.level != null && source == EmiStackList.stacks && source == bakedSource)
                 update();
         });
     }
@@ -113,21 +118,62 @@ public class EmiSearch {
                 + String.join(",", client.getResourcePackRepository().getSelectedIds());
     }
 
+    private static final class BakeRequest {
+        final List<EmiStack> source;
+        SearchIndex index;
+
+        BakeRequest(List<EmiStack> source) {
+            this.source = source;
+        }
+    }
+
+    private record SearchIndex(SuffixArray<SearchStack> names, SuffixArray<SearchStack> tooltips,
+            SuffixArray<SearchStack> mods, SuffixArray<EmiStack> aliases, ReferenceOpenHashSet<EmiStack> stacks) {
+        void publish() {
+            EmiSearch.names = names;
+            EmiSearch.tooltips = tooltips;
+            EmiSearch.mods = mods;
+            EmiSearch.aliases = aliases;
+            EmiSearch.bakedStacks = stacks;
+        }
+    }
+
     public static void bake() {
-        var source = EmiStackList.stacks;
+        synchronized (BAKE_LOCK) {
+            var source = pendingBake == null ? EmiStackList.stacks : pendingBake.source;
+            if (source != EmiStackList.stacks) return;
+            SearchIndex index;
+            boolean old = EmiConfig.appendItemModId;
+            EmiConfig.appendItemModId = false;
+            try {
+                index = collectIndex(source);
+            } finally {
+                EmiConfig.appendItemModId = old;
+            }
+            if (index == null || source != EmiStackList.stacks) return;
+            index.names.generate();
+            index.tooltips.generate();
+            index.mods.generate();
+            index.aliases.generate();
+            if (pendingBake != null) {
+                pendingBake.index = index;
+            } else {
+                synchronized (EmiSearch.class) {
+                    if (source == EmiStackList.stacks) index.publish();
+                }
+            }
+        }
+    }
+
+    private static SearchIndex collectIndex(List<EmiStack> source) {
         var registryAliases = EmiStackList.registryAliases;
         SuffixArray<SearchStack> names = new SuffixArray<>();
         SuffixArray<SearchStack> tooltips = new SuffixArray<>();
         SuffixArray<SearchStack> mods = new SuffixArray<>();
         SuffixArray<EmiStack> aliases = new SuffixArray<>();
         var bakedStacks = new ReferenceOpenHashSet<EmiStack>(source.size());
-        boolean old = EmiConfig.appendItemModId;
-        EmiConfig.appendItemModId = false;
         for (EmiStack stack : source) {
-            if (source != EmiStackList.stacks) {
-                EmiConfig.appendItemModId = old;
-                return;
-            }
+            if (source != EmiStackList.stacks) return null;
             try {
                 SearchStack searchStack = new SearchStack(stack);
                 bakedStacks.add(stack);
@@ -185,21 +231,7 @@ public class EmiSearch {
                 }
             }
         }
-        EmiConfig.appendItemModId = old;
-        names.generate();
-        tooltips.generate();
-        mods.generate();
-        aliases.generate();
-        // A disconnect can replace the source while the suffix arrays are being generated.
-        synchronized (EmiSearch.class) {
-            if (source != EmiStackList.stacks)
-                return;
-            EmiSearch.names = names;
-            EmiSearch.tooltips = tooltips;
-            EmiSearch.mods = mods;
-            EmiSearch.aliases = aliases;
-            EmiSearch.bakedStacks = bakedStacks;
-        }
+        return new SearchIndex(names, tooltips, mods, aliases, bakedStacks);
     }
 
     public static void update() {

@@ -15,6 +15,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import dev.emi.emi.EmiClient;
 import dev.emi.emi.runtime.EmiLog;
 import dev.emi.emi.runtime.EmiReloadManager;
+import dev.emi.emi.screen.EmiScreenManager;
 
 @Mixin(Minecraft.class)
 public class MinecraftClientMixin {
@@ -38,6 +39,7 @@ public class MinecraftClientMixin {
     private void disconnect(CallbackInfo info) {
         EmiLog.info("Disconnecting from server, EMI data cleared");
         EmiReloadManager.clear();
+        EmiScreenManager.clearInteractions();
         EmiClient.onServer = false;
     }
 }
