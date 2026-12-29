@@ -172,11 +172,7 @@ public class TagEmiIngredient implements EmiIngredient, EmiDurabilityTool {
             }
         }
         if ((flags & RENDER_AMOUNT) != 0 && !tagKey.isOf(EmiPort.getFluidRegistry())) {
-            String count = "";
-            if (amount != 1) {
-                count += amount;
-            }
-            EmiRenderHelper.renderAmount(context, x, y, getEmiStacks().getFirst(), getAmount(), EmiPort.literal(count));
+            EmiRenderHelper.renderAmount(context, x, y, getEmiStacks().getFirst(), getAmount());
         }
         if ((flags & RENDER_INGREDIENT) != 0) {
             EmiRender.renderTagIcon(this, context.raw(), x, y);
