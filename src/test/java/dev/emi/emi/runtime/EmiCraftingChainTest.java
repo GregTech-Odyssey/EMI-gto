@@ -8,14 +8,18 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 
 import dev.emi.emi.TestBootstrap;
 import dev.emi.emi.api.recipe.EmiRecipe;
+import dev.emi.emi.api.recipe.EmiResolutionRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.stack.ItemEmiStack;
+import dev.emi.emi.api.stack.TagEmiIngredient;
+import dev.emi.emi.bom.BoM;
 import dev.emi.emi.stack.EmiItemKey;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 
@@ -145,6 +149,55 @@ class EmiCraftingChainTest {
         assertEquals(2, plan.memberSummaries().get(first).batches());
         assertEquals(2, plan.memberSummaries().get(second).batches());
         assertEquals(3, plan.rawInputs().getFirst().amount());
+    }
+
+    @Test
+    void keepsExplicitSelectionWhenOnlyAnAlternativeIsProduced() {
+        var oak = stack(Items.OAK_PLANKS);
+        var birch = stack(Items.BIRCH_PLANKS);
+        var tag = mock(EmiTagKey.class);
+        when(tag.raw()).thenReturn(ItemTags.PLANKS);
+        when(tag.id()).thenReturn(ItemTags.PLANKS.location());
+        try (var tags = mockStatic(EmiTagKey.class); var choices = mockStatic(BoM.class)) {
+            tags.when(() -> EmiTagKey.of(ItemTags.PLANKS)).thenReturn(tag);
+            var planks = new TagEmiIngredient(ItemTags.PLANKS, List.of(oak, birch), 1);
+            var target = recipe(List.of(planks), stack(Items.STICK));
+            var source = recipe(List.of(stack(Items.BIRCH_LOG)), birch);
+            choices.when(() -> BoM.getRecipe(planks)).thenReturn(new EmiResolutionRecipe(planks, oak));
+            var plan = EmiCraftingChain.calculate(List.of(target, source));
+            var selected = plan.steps().getFirst().inputs().getFirst().ingredient().getEmiStacks();
+            assertEquals(1, selected.size());
+            assertTrue(selected.getFirst().isStrictEqual(oak));
+        }
+    }
+
+    @Test
+    void reusesByproductsRegardlessOfTargetOrder() {
+        var book = recipe(List.of(stack(Items.PAPER)), stack(Items.BOOK));
+        var bow = recipe(List.of(stack(Items.STRING)), stack(Items.BOW));
+        var both = recipe(List.of(stack(Items.IRON_INGOT)), stack(Items.PAPER), stack(Items.STRING));
+        var extra = recipe(List.of(stack(Items.WHEAT)), stack(Items.STRING));
+        for (var order : List.of(List.of(book, bow, both, extra), List.of(bow, book, both, extra))) {
+            var plan = EmiCraftingChain.calculate(order);
+            assertEquals(1, plan.rawInputs().size());
+            assertTrue(plan.remainders().isEmpty());
+            assertEquals(0, plan.memberSummaries().get(extra).batches());
+            assertEquals(1, plan.memberSummaries().get(both).batches());
+        }
+    }
+
+    @Test
+    void trimsOnlySurplusBatchesAndReleasesTheirUpstreamInputs() {
+        var book = recipe(List.of(stack(Items.PAPER)), stack(Items.BOOK));
+        var bow = recipe(List.of(stack(Items.STRING).setAmount(3)), stack(Items.BOW));
+        var both = recipe(List.of(stack(Items.IRON_INGOT)), stack(Items.PAPER), stack(Items.STRING).setAmount(2));
+        var extra = recipe(List.of(stack(Items.WHEAT)), stack(Items.STRING));
+        var upstream = recipe(List.of(stack(Items.WHEAT_SEEDS)), stack(Items.WHEAT));
+        var plan = EmiCraftingChain.calculate(List.of(bow, book, both, extra, upstream));
+
+        assertEquals(1, plan.memberSummaries().get(extra).batches());
+        assertEquals(1, plan.memberSummaries().get(upstream).batches());
+        assertTrue(plan.remainders().isEmpty());
     }
 
     private EmiStack stack(Item item) {

@@ -144,6 +144,11 @@ public final class EmiCraftingChain {
             if (rate.expected > 0) chances.addTo(key, rate.expected * batches);
         }
 
+        void remove(K key, Rate rate, long batches) {
+            amounts.put(key, amounts.getLong(key) - rate.exactAmount * batches);
+            if (rate.expected > 0) chances.addTo(key, -rate.expected * batches);
+        }
+
         void clear() {
             amounts.clear();
             chances.clear();
@@ -416,6 +421,7 @@ public final class EmiCraftingChain {
         // shortcut: 回收链额外允许 512 轮迭代，未收敛时退回首次展开的缺料结果，避免无解环无限增产。
         int maxRounds = steps.size() * 2 + 512;
         long[] firstPass = null;
+        long[] minimum = batches.clone();
         var produced = new Totals<StrictKey>();
         var demanded = new Totals<StrictKey>();
         for (int round = 0; round < maxRounds; round++) {
@@ -451,7 +457,10 @@ public final class EmiCraftingChain {
                     changed = true;
                 }
             }
-            if (!changed) break;
+            if (!changed) {
+                trimSurplus(steps, minimum, batches, produced, demanded);
+                break;
+            }
             if (round == steps.size()) firstPass = batches.clone();
             if (round == maxRounds - 1) batches = firstPass;
         }
@@ -573,6 +582,43 @@ public final class EmiCraftingChain {
         }
 
         return new Plan(outputsList, rawInputsList, remaindersList, breakdowns, memberSummaries);
+    }
+
+    // 后展开的配方可能已用副产物填补先前的缺口。先撤销靠后的多余批次，再释放其上游需求。
+    private static void trimSurplus(ObjectArrayList<RecipeStep> steps, long[] minimum, long[] batches,
+                                     Totals<StrictKey> produced, Totals<StrictKey> demanded) {
+        // 饱和值无法反推实际余量。
+        if (produced.amounts.containsValue(Long.MAX_VALUE) || demanded.amounts.containsValue(Long.MAX_VALUE)) return;
+        for (int pass = 0; pass < steps.size(); pass++) {
+            boolean changed = false;
+            for (int i = steps.size() - 1; i >= 0; i--) {
+                long remove = batches[i] - minimum[i];
+                if (remove <= 0) continue;
+                var step = steps.get(i);
+                for (var out : step.outputs) {
+                    var net = step.netYield(out.key, out.rate);
+                    if (net == null) continue;
+                    long extra = produced.amounts.getLong(out.key) - demanded.amounts.getLong(out.key);
+                    double supply = produced.chances.getDouble(out.key);
+                    double demand = demanded.chances.getDouble(out.key);
+                    if (supply == 0 && demand == 0 && net.expected == 0) {
+                        remove = Math.min(remove, extra / net.exactAmount);
+                    } else {
+                        double available = (extra + (supply - demand)) / net.effective();
+                        remove = Math.min(remove, (long) Math.floor(available + roundingTolerance(available)));
+                    }
+                    if (remove <= 0) break;
+                }
+                if (remove <= 0) continue;
+                batches[i] -= remove;
+                for (var out : step.outputs) produced.remove(out.key, out.rate, remove);
+                for (var in : step.inputs) {
+                    if (in.resolvedKey != null) demanded.remove(in.resolvedKey, in, remove);
+                }
+                changed = true;
+            }
+            if (!changed) break;
+        }
     }
 
     // 只有实际产出并被消费的材料才连接配方。共享外购原料不会让独立回收链失去目标。
@@ -705,9 +751,9 @@ public final class EmiCraftingChain {
             return input.singleKey;
         }
         if (BoM.getRecipe(input.ingredient) instanceof EmiResolutionRecipe err && !err.stack.isEmpty()) {
-            var resolved = StrictKey.of(err.stack);
-            if (producedKeys.contains(resolved)) {
-                return resolved;
+            // 组外的明确选材属于外购原料。标签重载后只沿用仍然合法的选择。
+            for (var candidate : input.ingredient.getEmiStacks()) {
+                if (candidate.isStrictEqual(err.stack)) return StrictKey.of(err.stack);
             }
         }
         var stacks = input.ingredient.getEmiStacks();
