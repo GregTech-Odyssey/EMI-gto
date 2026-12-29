@@ -11,10 +11,12 @@ import org.slf4j.LoggerFactory;
 import io.github.prismwork.emitrades.config.EMITradesConfig;
 import io.github.prismwork.emitrades.recipe.VillagerTrade;
 import io.github.prismwork.emitrades.util.EntityEmiStack;
+import io.github.prismwork.emitrades.util.TradeEntityCache;
 import io.github.prismwork.emitrades.util.TradeEntitySnapshot;
 import io.github.prismwork.emitrades.util.TradeProfile;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
@@ -42,9 +44,17 @@ public final class EMITradesPlugin implements EmiPlugin {
 
     @Override
     public void register(EmiRegistry registry) {
-        var level = Minecraft.getInstance().level;
-        if (level == null)
+        Minecraft client = Minecraft.getInstance();
+        ClientLevel level = client.level;
+        if (level == null) {
             return;
+        }
+        // Registration runs on the EMI loader thread. Only the client thread touches the display cache.
+        client.execute(() -> {
+            if (client.level == level && level instanceof TradeEntityCache cache) {
+                cache.emitrades$getDisplayEntities().clear();
+            }
+        });
         CONFIG = EMITradesConfig.load();
         registry.addCategory(VILLAGER_TRADES);
         TRADEABLE_ENCHANTMENTS.clear();

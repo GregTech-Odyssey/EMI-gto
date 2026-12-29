@@ -8,7 +8,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.emi.emi.EmiPort;
 import dev.emi.emi.config.EmiConfig;
-import dev.emi.emi.runtime.EmiLog;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -58,38 +57,42 @@ public class EmiScreenshotRecorder {
         }
 
         RenderTarget framebuffer = new TextureTarget(width * scale, height * scale, true, Minecraft.ON_OSX);
-        framebuffer.setClearColor(0f, 0f, 0f, 0f);
-        framebuffer.clear(Minecraft.ON_OSX);
+        try {
+            framebuffer.setClearColor(0f, 0f, 0f, 0f);
+            framebuffer.clear(Minecraft.ON_OSX);
+            framebuffer.bindWrite(true);
+            render(width, height, renderer);
+            saveScreenshotInner(client.gameDirectory, path, framebuffer,
+                message -> client.execute(() -> client.gui.getChat().addMessage(message)));
+        } finally {
+            // destroyBuffers unbinds the write target, so restore the main target afterwards.
+            framebuffer.destroyBuffers();
+            client.getMainRenderTarget().bindWrite(true);
+        }
+    }
 
-        framebuffer.bindWrite(true);
-
+    private static void render(int width, int height, Runnable renderer) {
         PoseStack view = RenderSystem.getModelViewStack();
-        view.pushPose();
-        view.setIdentity();
-        view.translate(-1.0, 1.0, 0.0);
-        view.scale(2f / width, -2f / height, -1f / 1000f);
-        view.translate(0.0, 0.0, 10.0);
-        EmiPort.applyModelViewMatrix();
-
         Matrix4f backupProj = RenderSystem.getProjectionMatrix();
-        RenderSystem.setProjectionMatrix(new Matrix4f().identity(), VertexSorting.ORTHOGRAPHIC_Z);
+        VertexSorting backupSorting = RenderSystem.getVertexSorting();
+        view.pushPose();
+        try {
+            view.setIdentity();
+            view.translate(-1.0, 1.0, 0.0);
+            view.scale(2f / width, -2f / height, -1f / 1000f);
+            view.translate(0.0, 0.0, 10.0);
+            EmiPort.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(new Matrix4f(), VertexSorting.ORTHOGRAPHIC_Z);
 
-        renderer.run();
-
-        RenderSystem.setProjectionMatrix(backupProj, VertexSorting.ORTHOGRAPHIC_Z);
-        view.popPose();
-        EmiPort.applyModelViewMatrix();
-
-        framebuffer.unbindWrite();
-        client.getMainRenderTarget().bindWrite(true);
-
-        saveScreenshotInner(client.gameDirectory, path, framebuffer,
-            message -> client.execute(() -> client.gui.getChat().addMessage(message)));
+            renderer.run();
+        } finally {
+            RenderSystem.setProjectionMatrix(backupProj, backupSorting);
+            view.popPose();
+            EmiPort.applyModelViewMatrix();
+        }
     }
 
     private static void saveScreenshotInner(File gameDirectory, String suggestedPath, RenderTarget framebuffer, Consumer<Component> messageReceiver) {
-        NativeImage nativeImage = takeScreenshot(framebuffer);
-
         File screenshots = new File(gameDirectory, SCREENSHOTS_DIRNAME);
         screenshots.mkdir();
 
@@ -101,30 +104,29 @@ public class EmiScreenshotRecorder {
         File parent = file.getParentFile();
         parent.mkdirs();
 
-        Util.ioPool().execute(() -> {
-            try {
-                nativeImage.writeToFile(file);
-
-                Component text = EmiPort.literal(filename,
-                    Style.EMPTY.withUnderlined(true).withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, file.getAbsolutePath())));
-                messageReceiver.accept(EmiPort.translatable("screenshot.success", text));
-            } catch (Throwable e) {
-                EmiLog.error("Failed to write screenshot", e);
-                messageReceiver.accept(EmiPort.translatable("screenshot.failure", e.getMessage()));
-            } finally {
-                nativeImage.close();
-            }
-        });
+        NativeImage nativeImage = new NativeImage(framebuffer.width, framebuffer.height, false);
+        try {
+            RenderSystem.bindTexture(framebuffer.getColorTextureId());
+            nativeImage.downloadTexture(0, false);
+            nativeImage.flipY();
+            Util.ioPool().execute(() -> writeScreenshot(nativeImage, file, filename, messageReceiver));
+        } catch (RuntimeException | Error e) {
+            // The writer only owns the image once its task has been accepted.
+            nativeImage.close();
+            throw e;
+        }
     }
 
-    private static NativeImage takeScreenshot(RenderTarget framebuffer) {
-        int i = framebuffer.width;
-        int j = framebuffer.height;
-        NativeImage nativeImage = new NativeImage(i, j, false);
-        RenderSystem.bindTexture(framebuffer.getColorTextureId());
-        nativeImage.downloadTexture(0, false);
-        nativeImage.flipY();
-        return nativeImage;
+    private static void writeScreenshot(NativeImage nativeImage, File file, String filename, Consumer<Component> messageReceiver) {
+        try (nativeImage) {
+            nativeImage.writeToFile(file);
+            Component text = EmiPort.literal(filename,
+                Style.EMPTY.withUnderlined(true).withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, file.getAbsolutePath())));
+            messageReceiver.accept(EmiPort.translatable("screenshot.success", text));
+        } catch (Throwable e) {
+            EmiLog.error("Failed to write screenshot", e);
+            messageReceiver.accept(EmiPort.translatable("screenshot.failure", e.getMessage()));
+        }
     }
 
     private static String getScreenshotFilename(File directory, String path) {

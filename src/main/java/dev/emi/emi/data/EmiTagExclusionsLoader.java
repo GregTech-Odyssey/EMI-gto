@@ -1,6 +1,5 @@
 package dev.emi.emi.data;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -14,11 +13,8 @@ import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.util.profiling.ProfilerFiller;
 
-import java.io.InputStreamReader;
-
 public class EmiTagExclusionsLoader extends SimplePreparableReloadListener<TagExclusions>
         implements EmiResourceReloadListener {
-    private static final Gson GSON = new Gson();
     private static final ResourceLocation ID = EmiPort.id("emi:tag_exclusions");
 
     @Override
@@ -30,8 +26,7 @@ public class EmiTagExclusionsLoader extends SimplePreparableReloadListener<TagEx
             }
             try {
                 for (Resource resource : manager.getResourceStack(id)) {
-                    InputStreamReader reader = new InputStreamReader(EmiPort.getInputStream(resource));
-                    JsonObject json = GsonHelper.fromJson(GSON, reader, JsonObject.class);
+                    JsonObject json = EmiDataLoader.readJson(resource);
                     try {
                         if (GsonHelper.getAsBoolean(json, "replace", false)) {
                             exclusions.clear();

@@ -1,6 +1,9 @@
 package dev.emi.emi.data;
 
-import com.google.gson.*;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import dev.emi.emi.EmiPort;
 import dev.emi.emi.bom.BoM;
 import dev.emi.emi.runtime.EmiLog;
@@ -11,11 +14,8 @@ import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.util.profiling.ProfilerFiller;
 
-import java.io.InputStreamReader;
-
 public class RecipeDefaultLoader extends SimplePreparableReloadListener<RecipeDefaults>
         implements EmiResourceReloadListener {
-    private static final Gson GSON = new Gson();
     public static final ResourceLocation ID = EmiPort.id("emi:recipe_defaults");
 
     @Override
@@ -27,9 +27,7 @@ public class RecipeDefaultLoader extends SimplePreparableReloadListener<RecipeDe
             }
             try {
                 for (Resource resource : manager.getResourceStack(id)) {
-                    InputStreamReader reader = new InputStreamReader(EmiPort.getInputStream(resource));
-                    JsonObject json = GsonHelper.fromJson(GSON, reader, JsonObject.class);
-                    loadDefaults(defaults, json);
+                    loadDefaults(defaults, EmiDataLoader.readJson(resource));
                 }
             } catch (Exception e) {
                 EmiLog.error("Error loading recipe default file " + id, e);
