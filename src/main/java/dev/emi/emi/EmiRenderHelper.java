@@ -45,6 +45,12 @@ import java.text.DecimalFormat;
 import java.util.List;
 
 public class EmiRenderHelper {
+    public static void renderAmount(EmiDrawContext context, int x, int y, EmiStack stack, long amount) {
+        if (!EmiHooks.renderAmount(context.raw(), x, y, stack, amount) && amount != 1) {
+            renderAmount(context, x, y, EmiPort.literal(Long.toString(amount)));
+        }
+    }
+
     public static void renderAmount(EmiDrawContext context, int x, int y,
             EmiStack stack, long amount, net.minecraft.network.chat.Component fallback) {
         if (!EmiHooks.renderAmount(context.raw(), x, y, stack, amount)) {

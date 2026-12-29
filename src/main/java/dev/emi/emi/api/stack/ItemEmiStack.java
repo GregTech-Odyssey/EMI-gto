@@ -115,11 +115,7 @@ public class ItemEmiStack extends EmiStack implements Batchable {
             draw.renderItemDecorations(client.font, stack, x, y, "");
         }
         if ((flags & RENDER_AMOUNT) != 0) {
-            String count = "";
-            if (amount != 1) {
-                count += amount;
-            }
-            EmiRenderHelper.renderAmount(EmiDrawContext.wrap(draw), x, y, this, amount, EmiPort.literal(count));
+            EmiRenderHelper.renderAmount(EmiDrawContext.wrap(draw), x, y, this, amount);
         }
         if ((flags & RENDER_REMAINDER) != 0) {
             EmiRender.renderRemainderIcon(this, draw, x, y);
