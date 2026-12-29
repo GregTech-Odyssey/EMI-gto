@@ -1,6 +1,5 @@
 package dev.emi.emi.data;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import dev.emi.emi.EmiPort;
 import dev.emi.emi.runtime.EmiLog;
@@ -11,13 +10,13 @@ import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.util.profiling.ProfilerFiller;
 
-import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.Reader;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public class EmiDataLoader<T> extends SimplePreparableReloadListener<T>
         implements EmiResourceReloadListener {
-    private static final Gson GSON = new Gson();
     private final ResourceLocation id;
     private final String path;
     private final Supplier<T> baseSupplier;
@@ -42,15 +41,19 @@ public class EmiDataLoader<T> extends SimplePreparableReloadListener<T>
             }
             for (Resource resource : manager.getResourceStack(id)) {
                 try {
-                    InputStreamReader reader = new InputStreamReader(EmiPort.getInputStream(resource));
-                    JsonObject json = GsonHelper.fromJson(GSON, reader, JsonObject.class);
-                    prepare.accept(t, json, id);
+                    prepare.accept(t, readJson(resource), id);
                 } catch (Exception e) {
                     EmiLog.error("Error loading data for " + this.id + " in " + id, e);
                 }
             }
         }
         return t;
+    }
+
+    static JsonObject readJson(Resource resource) throws IOException {
+        try (Reader reader = resource.openAsReader()) {
+            return GsonHelper.parse(reader);
+        }
     }
 
     @Override

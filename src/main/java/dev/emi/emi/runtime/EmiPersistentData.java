@@ -121,9 +121,9 @@ public class EmiPersistentData {
             EmiSidebars.save(json);
             json.add("recipe_defaults", BoM.saveAdded());
             json.add("hidden_stacks", EmiHidden.save());
-            FileWriter writer = new FileWriter(FILE);
-            GSON.toJson(json, writer);
-            writer.close();
+            try (FileWriter writer = new FileWriter(FILE)) {
+                GSON.toJson(json, writer);
+            }
         } catch (Exception e) {
             EmiLog.error("Failed to write persistent data", e);
         }

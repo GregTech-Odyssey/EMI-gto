@@ -422,9 +422,9 @@ public class EmiConfig {
             File folder = getGlobalFolder();
             folder.mkdirs();
             File global = new File(folder, "global.css");
-            FileWriter writer = new FileWriter(global);
-            writer.write("#global {\n\tuse-global: " + useGlobal + ";\n}\n");
-            writer.close();
+            try (FileWriter writer = new FileWriter(global)) {
+                writer.write("#global {\n\tuse-global: " + useGlobal + ";\n}\n");
+            }
             useGlobalConfig = useGlobal;
             File emi = getConfigFile();
             if (!emi.exists()) {
@@ -461,10 +461,8 @@ public class EmiConfig {
     }
 
     public static void writeConfig() {
-        try {
-            FileWriter writer = new FileWriter(getConfigFile());
+        try (FileWriter writer = new FileWriter(getConfigFile())) {
             writer.write(getSavedConfig());
-            writer.close();
         } catch (Exception e) {
             EmiLog.error("Error writing config", e);
         }
