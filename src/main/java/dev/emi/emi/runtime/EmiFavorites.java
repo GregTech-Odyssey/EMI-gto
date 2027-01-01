@@ -167,7 +167,7 @@ public class EmiFavorites {
             }
             for (int i = 0; i < favorites.size(); i++) {
                 EmiFavorite fav = favorites.get(i);
-                if (fav.getRecipe() == null && fav.strictEquals(stack)) {
+                if (fav.getRecipe() == null && EmiFavoriteGroups.groupOf(fav) == null && fav.strictEquals(stack)) {
                     favorites.remove(i--);
                 }
             }

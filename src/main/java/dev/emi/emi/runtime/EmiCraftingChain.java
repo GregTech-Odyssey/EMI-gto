@@ -377,7 +377,8 @@ public final class EmiCraftingChain {
             }
         }
 
-        markTargets(steps, primaryCounts.keySet(), plainTargetByKey.keySet());
+        resolveInputs(steps, primaryCounts);
+        int[] components = markTargets(steps, primaryCounts.keySet(), plainTargetByKey.keySet());
 
         var externalTargets = new Object2LongLinkedOpenHashMap<StrictKey>();
         for (var entry : plainTargetByKey.object2LongEntrySet()) {
@@ -424,7 +425,7 @@ public final class EmiCraftingChain {
         long[] minimum = batches.clone();
         var produced = new Totals<StrictKey>();
         var demanded = new Totals<StrictKey>();
-        for (int round = 0; round < maxRounds; round++) {
+        for (int round = 0; ; round++) {
             produced.clear();
             demanded.clear();
             demanded.amounts.putAll(externalTargets);
@@ -444,12 +445,19 @@ public final class EmiCraftingChain {
                 }
             }
 
+            // 回退后用实际批次重算供需，仍允许已收敛的独立链消除多余批次。
+            if (round == maxRounds) {
+                trimSurplus(steps, minimum, batches, produced, demanded);
+                break;
+            }
+            boolean[] pending = round == maxRounds - 1 ? new boolean[steps.size()] : null;
             boolean changed = false;
             for (var key : demanded.amounts.keySet()) {
                 var supplier = suppliers.get(key);
                 if (supplier == null) continue;
                 long extraBatches = demanded.missingBatches(key, produced, supplier.netYield);
                 if (extraBatches > 0) {
+                    if (pending != null) pending[root(components, supplier.index)] = true;
                     batches[supplier.index] = satAdd(batches[supplier.index], extraBatches);
                     for (var out : steps.get(supplier.index).outputs) {
                         produced.add(out.key, out.rate, extraBatches);
@@ -462,7 +470,11 @@ public final class EmiCraftingChain {
                 break;
             }
             if (round == steps.size()) firstPass = batches.clone();
-            if (round == maxRounds - 1) batches = firstPass;
+            if (pending != null) {
+                for (int i = 0; i < steps.size(); i++) {
+                    if (pending[root(components, i)]) minimum[i] = batches[i] = firstPass[i];
+                }
+            }
         }
 
         var producedTotals = new Totals<StrictKey>();
@@ -622,14 +634,13 @@ public final class EmiCraftingChain {
     }
 
     // 只有实际产出并被消费的材料才连接配方。共享外购原料不会让独立回收链失去目标。
-    private static void markTargets(ObjectArrayList<RecipeStep> steps, Set<StrictKey> produced, Set<StrictKey> explicit) {
+    private static int[] markTargets(ObjectArrayList<RecipeStep> steps, Set<StrictKey> produced, Set<StrictKey> explicit) {
         var firstConsumer = new Object2IntOpenHashMap<StrictKey>();
         firstConsumer.defaultReturnValue(-1);
         int[] parents = new int[steps.size()];
         for (int i = 0; i < steps.size(); i++) {
             parents[i] = i;
             for (var input : steps.get(i).inputs) {
-                input.resolvedKey = resolveInputKey(input, produced);
                 if (input.resolvedKey != null && produced.contains(input.resolvedKey)) {
                     int other = firstConsumer.putIfAbsent(input.resolvedKey, i);
                     if (other >= 0) connect(parents, i, other);
@@ -653,6 +664,7 @@ public final class EmiCraftingChain {
         for (int i = 0; i < steps.size(); i++) {
             if (parents[i] == i && !hasTarget[i]) steps.get(i).target = true;
         }
+        return parents;
     }
 
     private static void connect(int[] parents, int a, int b) {
@@ -744,6 +756,52 @@ public final class EmiCraftingChain {
         }
         var inputs = new ObjectArrayList<InputRate>(inputMap.values());
         return new RecipeStep(favorite, recipe, primaryKey, primaryAccum, outputs, inputs);
+    }
+
+    private static void resolveInputs(ObjectArrayList<RecipeStep> steps, Object2IntLinkedOpenHashMap<StrictKey> produced) {
+        // 先固定选材，避免靠前配方的返还物改变后续配方的选材顺序。
+        for (var step : steps) {
+            for (var input : step.inputs) {
+                input.resolvedKey = resolveInputKey(input, produced.keySet());
+            }
+        }
+        for (var step : steps) {
+            for (var input : step.inputs) {
+                if (input.singleKey != null) continue;
+                var remainder = choiceRemainder(input);
+                if (remainder.isEmpty()) continue;
+                var key = StrictKey.of(remainder);
+                produced.putIfAbsent(key, 0);
+                Rate rate = null;
+                for (var output : step.outputs) {
+                    if (output.key.equals(key)) {
+                        rate = output.rate;
+                        break;
+                    }
+                }
+                if (rate == null) {
+                    rate = new Rate();
+                    step.outputs.add(new OutputRate(key, rate));
+                }
+                rate.add(satMul(input.exactAmount, remainder.getAmount()), 1);
+                rate.expected += input.expected * remainder.getAmount();
+            }
+        }
+    }
+
+    // 未选材时只统计所有候选都能返还的同种、同数量容器。
+    private static EmiStack choiceRemainder(InputRate input) {
+        EmiStack common = null;
+        for (var stack : input.ingredient.getEmiStacks()) {
+            if (input.resolvedKey != null && !stack.isStrictEqual(input.resolvedKey.stack)) continue;
+            var remainder = stack.getRemainder();
+            if (remainder.isEmpty() || remainder.getAmount() <= 0 || remainder.isStrictEqual(stack)) return EmiStack.EMPTY;
+            if (common != null && (!common.isStrictEqual(remainder) || common.getAmount() != remainder.getAmount())) {
+                return EmiStack.EMPTY;
+            }
+            common = remainder;
+        }
+        return common == null ? EmiStack.EMPTY : common;
     }
 
     private static @Nullable StrictKey resolveInputKey(InputRate input, Set<StrictKey> producedKeys) {

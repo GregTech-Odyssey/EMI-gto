@@ -77,6 +77,24 @@ class EmiFavoritesTest {
     }
 
     @Test
+    void droppingAnItemOntoSearchFavoritesPreservesGroupedAmounts() {
+        var incoming = ItemEmiStack.ofKey(new EmiItemKey(Items.STONE, null), 1);
+        var grouped = new EmiFavorite(incoming.copy().setAmount(17), null);
+        var anchor = new EmiFavorite(ItemEmiStack.ofKey(new EmiItemKey(Items.STICK, null), 1), null);
+        EmiFavorites.favorites.addAll(List.of(grouped, anchor));
+        try (var data = mockStatic(EmiPersistentData.class); var serializer = mockStatic(EmiIngredientSerializer.class)) {
+            serializer.when(() -> EmiIngredientSerializer.getDeserialized(any())).thenReturn(incoming);
+            assertTrue(EmiFavoriteGroups.mergeIntoGroup(anchor, grouped, false));
+            EmiFavorites.addFavoriteAt(incoming, 0);
+            EmiFavorites.addFavoriteAt(incoming, 0);
+            assertEquals(3, EmiFavorites.favorites.size());
+            assertNotNull(EmiFavoriteGroups.groupOf(grouped));
+            assertEquals(17, grouped.getAmount());
+            assertNull(EmiFavoriteGroups.groupOf(EmiFavorites.favorites.getFirst()));
+        }
+    }
+
+    @Test
     void oldFavoritesAndInvalidGroupMetadataRemainReadable() {
         var entries = JsonParser.parseString("""
                 [{"stack":"stone","group":0},{"stack":"stick","group":0},{"stack":"brick","group":0.5}]

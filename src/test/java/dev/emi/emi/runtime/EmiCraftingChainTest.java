@@ -18,6 +18,7 @@ import dev.emi.emi.api.recipe.EmiResolutionRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.stack.ItemEmiStack;
+import dev.emi.emi.api.stack.ListEmiIngredient;
 import dev.emi.emi.api.stack.TagEmiIngredient;
 import dev.emi.emi.bom.BoM;
 import dev.emi.emi.stack.EmiItemKey;
@@ -172,6 +173,28 @@ class EmiCraftingChainTest {
     }
 
     @Test
+    void countsContainersReturnedByTheSelectedIngredient() {
+        var water = stack(Items.WATER_BUCKET).setRemainder(stack(Items.BUCKET));
+        var milk = stack(Items.MILK_BUCKET).setRemainder(stack(Items.BUCKET));
+        try (var choices = mockStatic(BoM.class)) {
+            var input = new ListEmiIngredient(List.of(water, milk), 2);
+            var target = recipe(List.of(input), stack(Items.CAKE));
+            var plan = EmiCraftingChain.calculate(List.of(target));
+            assertEquals(2, plan.remainders().getFirst().amount());
+            milk.setRemainder(EmiStack.EMPTY);
+            assertTrue(EmiCraftingChain.calculate(List.of(target)).remainders().isEmpty());
+            choices.when(() -> BoM.getRecipe(input)).thenReturn(new EmiResolutionRecipe(input, water));
+            var selected = EmiCraftingChain.calculate(List.of(target));
+            assertEquals(2, selected.remainders().getFirst().amount());
+            var consumer = recipe(List.of(stack(Items.BUCKET).setAmount(2)), stack(Items.STONE));
+            var reused = EmiCraftingChain.calculate(List.of(target, consumer));
+            assertTrue(reused.remainders().isEmpty());
+            assertEquals(1, reused.rawInputs().size());
+            assertTrue(reused.rawInputs().getFirst().ingredient().getEmiStacks().getFirst().isStrictEqual(water));
+        }
+    }
+
+    @Test
     void reusesByproductsRegardlessOfTargetOrder() {
         var book = recipe(List.of(stack(Items.PAPER)), stack(Items.BOOK));
         var bow = recipe(List.of(stack(Items.STRING)), stack(Items.BOW));
@@ -198,6 +221,42 @@ class EmiCraftingChainTest {
         assertEquals(1, plan.memberSummaries().get(extra).batches());
         assertEquals(1, plan.memberSummaries().get(upstream).batches());
         assertTrue(plan.remainders().isEmpty());
+    }
+
+    @Test
+    void keepsBalancedChainWhenAnotherCycleCannotConverge() {
+        var target = recipe(List.of(stack(Items.STONE).setAmount(9)), stack(Items.BRICK).setAmount(10));
+        target.setAmount(100);
+        var cycle = recipe(List.of(stack(Items.BRICK)), stack(Items.STONE));
+        var a = recipe(List.of(stack(Items.DIRT)), stack(Items.COAL));
+        var b = recipe(List.of(stack(Items.COAL)), stack(Items.DIRT));
+        var control = EmiCraftingChain.calculate(List.of(target, cycle));
+        var both = EmiCraftingChain.calculate(List.of(target, cycle, a, b));
+        long normal = control.memberSummaries().get(target).batches();
+        long mixed = both.memberSummaries().get(target).batches();
+        assertEquals(100, normal);
+        assertEquals(normal, mixed);
+    }
+
+    @Test
+    void movesOnlyTheDraggedRecipeWithTheSameOutput() {
+        var first = recipe(List.of(stack(Items.STONE)), stack(Items.BRICK));
+        var second = recipe(List.of(stack(Items.CLAY_BALL)), stack(Items.BRICK));
+        var anchor = recipe(List.of(stack(Items.COAL)), stack(Items.DIRT));
+        EmiFavorites.favorites.addAll(List.of(first, second, anchor));
+        try (var data = mockStatic(EmiPersistentData.class)) {
+            assertTrue(EmiFavoriteGroups.mergeIntoGroup(first, second, false));
+            assertTrue(EmiFavoriteGroups.mergeIntoGroup(second, anchor, false));
+            var group = EmiFavoriteGroups.groupOf(anchor);
+            assertNotNull(group);
+            assertSame(group, EmiFavoriteGroups.groupOf(first));
+            assertSame(group, EmiFavoriteGroups.groupOf(second));
+            EmiFavoriteGroups.removeFromGroupAndMove(second, 3);
+            assertSame(group, EmiFavoriteGroups.groupOf(first));
+            assertNull(EmiFavoriteGroups.groupOf(second));
+        } finally {
+            EmiFavorites.clear();
+        }
     }
 
     private EmiStack stack(Item item) {

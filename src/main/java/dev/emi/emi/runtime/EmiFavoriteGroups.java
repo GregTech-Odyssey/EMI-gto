@@ -21,6 +21,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 /**
@@ -41,7 +42,7 @@ public final class EmiFavoriteGroups {
     private EmiFavoriteGroups() {}
 
     public static final class Group {
-        final ObjectArrayList<EmiFavorite> members = new ObjectArrayList<>();
+        final ReferenceArrayList<EmiFavorite> members = new ReferenceArrayList<>();
         private final List<EmiFavorite> view = Collections.unmodifiableList(members);
         boolean collapsed;
         boolean craftingChain;
