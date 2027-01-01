@@ -99,7 +99,7 @@ public class EmiScreenManager {
     private static Minecraft client = Minecraft.getInstance();
     private static List<? extends EmiIngredient> searchedStacks = List.of();
     private static int lastWidth, lastHeight;
-    private static List<Bounds> lastExclusion;
+    private static List<Bounds> lastExclusion = List.of();
     private static StackBatcher.ClaimedCollection batchers = new StackBatcher.ClaimedCollection();
     private static List<SidebarPanel> panels = List.of(new SidebarPanel(SidebarSide.LEFT, EmiConfig.leftSidebarPages),
             new SidebarPanel(SidebarSide.RIGHT, EmiConfig.rightSidebarPages),
@@ -574,6 +574,9 @@ public class EmiScreenManager {
                 }
             }
         }
+        if (FavoriteGroupDisplay.isInterceptingHover(panels, mouseX, mouseY)) {
+            return EmiStackInteraction.EMPTY;
+        }
         for (SidebarPanel panel : panels) {
             for (ScreenSpace space : panel.getSpaces()) {
                 if (panel.isVisible() && space.pageSize > 0 && space.contains(mouseX, mouseY) && mouseX >= space.tx
@@ -734,28 +737,18 @@ public class EmiScreenManager {
 
     private static void renderDraggedStack(EmiDrawContext context, int mouseX, int mouseY, float delta,
             EmiScreenBase base) {
+        if (FavoriteGroupDisplay.isDraggingGroup()) {
+            FavoriteGroupDisplay.renderFavoritesDragOverlay(
+                    context, getHoveredPanel(mouseX, mouseY), draggedStack, mouseX, mouseY, delta);
+            return;
+        }
         if (!draggedStack.isEmpty()) {
             SidebarPanel panel = getHoveredPanel(mouseX, mouseY);
             if (panel != null) {
                 ScreenSpace space = panel.getHoveredSpace(mouseX, mouseY);
                 if (space != null && space.getType() == SidebarType.FAVORITES) {
-                    int pageSize = space.pageSize;
-                    int page = panel.page;
-                    int index = space.getClosestEdge(mouseX, mouseY);
-                    if (index + pageSize * page > EmiFavorites.favorites.size()) {
-                        index = EmiFavorites.favorites.size() - pageSize * page;
-                    }
-                    if (index + pageSize * page > space.getStacks().size()) {
-                        index = space.getStacks().size() - pageSize * page;
-                    }
-                    if (index >= 0) {
-                        context.push();
-                        context.matrices().translate(0, 0, 200);
-                        int dx = space.getEdgeX(index);
-                        int dy = space.getEdgeY(index);
-                        context.fill(dx - 1, dy, 2, 18, 0xFF00FFFF);
-                        context.pop();
-                    }
+                    FavoriteGroupDisplay.renderFavoritesDragOverlay(
+                            context, panel, draggedStack, mouseX, mouseY, delta);
                 }
             }
             context.push();
@@ -785,35 +778,44 @@ public class EmiScreenManager {
                     EmiRenderHelper.drawTooltip(base.screen(), context, list, mouseX, mouseY);
                 }
             }
-            if (cursor.isEmpty() && draggedStack.isEmpty()) {
+            if (cursor.isEmpty() && draggedStack.isEmpty() && !FavoriteGroupDisplay.isDraggingGroup()) {
                 EmiProfiler.swap("hover");
                 try {
-                    EmiIngredient hov = EmiStack.EMPTY;
-                    SidebarType sidebar = SidebarType.NONE;
-                    if (getHoveredStack(mouseX, mouseY, false) instanceof SidebarEmiStackInteraction sesi) {
-                        hov = sesi.getStack();
-                        sidebar = sesi.getType();
-                    }
-                    List<ClientTooltipComponent> list = new ObjectArrayList<>();
-                    list.addAll(hov.getTooltip());
-                    if (EmiApi.getRecipeContext(hov) == null && EmiConfig.showCraft.isHeld()) {
-                        EmiRecipe recipe = EmiUtil.getPreferredRecipe(hov, lastPlayerInventory, false);
-                        if (recipe != null) {
-                            list.add(new RecipeTooltipComponent(recipe, true));
+                    var customTooltip = FavoriteGroupDisplay.buildCustomTooltip(panels, mouseX, mouseY);
+                    if (customTooltip != null) {
+                        if (customTooltip.rtl()) {
+                            EmiRenderHelper.drawLeftTooltip(base.screen(), context, customTooltip.components(), mouseX, mouseY);
+                        } else {
+                            EmiRenderHelper.drawTooltip(base.screen(), context, customTooltip.components(), mouseX, mouseY);
                         }
-                    }
-                    if (EmiConfig.editMode && sidebar == SidebarType.INDEX) {
-                        list.add(ClientTooltipComponent.create(
-                                EmiPort.translatable("emi.edit_mode.hide_one", EmiConfig.hideStack.getBindText())
-                                        .getVisualOrderText()));
-                        list.add(ClientTooltipComponent.create(
-                                EmiPort.translatable("emi.edit_mode.hide_all", EmiConfig.hideStackById.getBindText())
-                                        .getVisualOrderText()));
-                    }
-                    if (space != null && space.rtl) {
-                        EmiRenderHelper.drawLeftTooltip(base.screen(), context, list, mouseX, mouseY);
                     } else {
-                        EmiRenderHelper.drawTooltip(base.screen(), context, list, mouseX, mouseY);
+                        EmiIngredient hov = EmiStack.EMPTY;
+                        SidebarType sidebar = SidebarType.NONE;
+                        if (getHoveredStack(mouseX, mouseY, false) instanceof SidebarEmiStackInteraction sesi) {
+                            hov = sesi.getStack();
+                            sidebar = sesi.getType();
+                        }
+                        List<ClientTooltipComponent> list = new ObjectArrayList<>();
+                        list.addAll(hov.getTooltip());
+                        if (EmiApi.getRecipeContext(hov) == null && EmiConfig.showCraft.isHeld()) {
+                            EmiRecipe recipe = EmiUtil.getPreferredRecipe(hov, lastPlayerInventory, false);
+                            if (recipe != null) {
+                                list.add(new RecipeTooltipComponent(recipe, true));
+                            }
+                        }
+                        if (EmiConfig.editMode && sidebar == SidebarType.INDEX) {
+                            list.add(ClientTooltipComponent.create(
+                                    EmiPort.translatable("emi.edit_mode.hide_one", EmiConfig.hideStack.getBindText())
+                                            .getVisualOrderText()));
+                            list.add(ClientTooltipComponent.create(
+                                    EmiPort.translatable("emi.edit_mode.hide_all", EmiConfig.hideStackById.getBindText())
+                                            .getVisualOrderText()));
+                        }
+                        if (space != null && space.rtl) {
+                            EmiRenderHelper.drawLeftTooltip(base.screen(), context, list, mouseX, mouseY);
+                        } else {
+                            EmiRenderHelper.drawTooltip(base.screen(), context, list, mouseX, mouseY);
+                        }
                     }
                 } finally {
                     EmiProfiler.pop();
@@ -993,6 +995,13 @@ public class EmiScreenManager {
         return button >= 0 && button < 3;
     }
 
+    static boolean isExcluded(int x, int y) {
+        for (Bounds bounds : lastExclusion) {
+            if (bounds.contains(x, y)) return true;
+        }
+        return false;
+    }
+
     public static boolean mouseScrolled(double mouseX, double mouseY, double amount) {
         EmiScreenBase base = dev.emi.emi.screen.EmiScreenBase.getCurrent();
         if (base.isEmpty()) {
@@ -1009,10 +1018,9 @@ public class EmiScreenManager {
         if (panel != null) {
             int mx = (int) mouseX;
             int my = (int) mouseY;
-            for (Bounds bounds : EmiExclusionAreas.getExclusion(base)) {
-                if (bounds.contains(mx, my)) {
-                    return false;
-                }
+            if (isExcluded(mx, my)) return false;
+            if (sa != 0 && FavoriteGroupDisplay.mouseScrolled(panels, mouseX, mouseY, sa)) {
+                return true;
             }
             panel.scroll(-sa);
             return true;
@@ -1049,6 +1057,9 @@ public class EmiScreenManager {
             return false;
         }
         recalculate();
+        if (FavoriteGroupDisplay.mouseClicked(panels, mouseX, mouseY, button)) {
+            return true;
+        }
         EmiIngredient ingredient = getHoveredStack((int) mouseX, (int) mouseY, !isClickClicky(button)).getStack();
         pressedStack = ingredient;
         if (!ingredient.isEmpty()) { // Don't cancel the event for extra mouse buttons
@@ -1076,6 +1087,9 @@ public class EmiScreenManager {
             int mx = (int) mouseX;
             int my = (int) mouseY;
             recalculate();
+            if (FavoriteGroupDisplay.mouseReleased(panels, mouseX, mouseY, button)) {
+                return true;
+            }
             if (EmiApi.isCheatMode() && EmiConfig.deleteCursorStack.matchesMouse(button)) {
                 if (deleteCursor(mx, my)) { // Returning false here makes the handled screen do something and removes a
                                             // bug, oh well.
@@ -1101,6 +1115,9 @@ public class EmiScreenManager {
                     if (panel != null) {
                         ScreenSpace space = panel.getHoveredSpace(mx, my);
                         if (space != null && space.getType() == SidebarType.FAVORITES) {
+                            if (FavoriteGroupDisplay.handleStackDropOnFavorites(panel, space, draggedStack, mx, my)) {
+                                return true;
+                            }
                             int page = panel.page;
                             int pageSize = space.pageSize;
                             int index = Math.min(space.getClosestEdge(mx, my), EmiFavorites.favorites.size());
@@ -1134,6 +1151,7 @@ public class EmiScreenManager {
         } finally {
             pressedStack = EmiStack.EMPTY;
             draggedStack = EmiStack.EMPTY;
+            FavoriteGroupDisplay.resetDragState();
         }
     }
 
@@ -1144,6 +1162,9 @@ public class EmiScreenManager {
         }
         if (isDisabled()) {
             return false;
+        }
+        if (FavoriteGroupDisplay.mouseDragged(mouseX, mouseY, button)) {
+            return true;
         }
         if (draggedStack.isEmpty() && button == 0) {
             if (client.screen instanceof AbstractContainerScreen<?> handled) {
@@ -1297,6 +1318,13 @@ public class EmiScreenManager {
                 EmiFavorites.addFavorite(ingredient, stack.getRecipeContext());
                 repopulatePanels(SidebarType.FAVORITES);
                 return true;
+            } else if (function.apply(EmiConfig.favoriteGroup)) {
+                if (EmiFavoriteGroups.createAutoChainGroup(ingredient, stack.getRecipeContext())) {
+                    Minecraft.getInstance().getSoundManager()
+                            .play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0f));
+                    repopulatePanels(SidebarType.FAVORITES);
+                    return true;
+                }
             } else if (function.apply(EmiConfig.viewStackTree) && stack.getRecipeContext() != null) {
                 BoM.setGoal(stack.getRecipeContext());
                 EmiApi.viewRecipeTree();
@@ -1382,6 +1410,13 @@ public class EmiScreenManager {
             EmiFavorites.addFavorite(recipe.getOutputs().getFirst(), recipe);
             repopulatePanels(SidebarType.FAVORITES);
             return true;
+        } else if (function.apply(EmiConfig.favoriteGroup) && !recipe.getOutputs().isEmpty()) {
+            if (EmiFavoriteGroups.createAutoChainGroup(recipe.getOutputs().getFirst(), recipe)) {
+                Minecraft.getInstance().getSoundManager()
+                        .play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0f));
+                repopulatePanels(SidebarType.FAVORITES);
+                return true;
+            }
         } else if (function.apply(EmiConfig.copyId)) {
             Minecraft.getInstance().getSoundManager()
                     .play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0f));
@@ -1657,7 +1692,10 @@ public class EmiScreenManager {
                 if (w > maxLeft) {
                     x += (w - maxLeft);
                 }
-                context.drawCenteredText(text, x, space.ty - 15);
+                int textColor = getType() == SidebarType.FAVORITES && EmiFavoriteGroups.isCalculateAll()
+                        ? 0xFF55FF55
+                        : -1;
+                context.drawCenteredText(text, x, space.ty - 15, textColor);
                 if (totalPages > 1 && space.tw > 2) {
                     int scrollLeft = space.tx + 18;
                     int scrollWidth = space.tw * ENTRY_SIZE - 36;
@@ -1821,6 +1859,7 @@ public class EmiScreenManager {
                 EmiPort.setPositionTexShader();
                 context.setColor(1.0F, 1.0F, 1.0F, 1.0F);
                 int hx = -1, hy = -1;
+                FavoriteGroupDisplay.renderSpaceGroups(context, this, startIndex, mouseX, mouseY, true);
                 batcher.begin(0, 0, 0);
                 int i = startIndex;
                 List<? extends EmiIngredient> stacks = getStacks();
@@ -1852,6 +1891,7 @@ public class EmiScreenManager {
                     }
                 }
                 batcher.draw();
+                FavoriteGroupDisplay.renderSpaceGroups(context, this, startIndex, mouseX, mouseY, false);
                 context.pop();
             }
         }
@@ -1973,7 +2013,7 @@ public class EmiScreenManager {
             if (base.isEmpty()) {
                 return false;
             }
-            if (this.contains(lastMouseX, lastMouseY)) {
+            if (this.contains(x, y)) {
                 for (Bounds bounds : EmiExclusionAreas.getExclusion(base)) {
                     if (bounds.contains(x, y)) {
                         return false;
